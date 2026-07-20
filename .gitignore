@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.spec
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project output (video/analysis data)
+split/
+tracked/
+analyzed/
+output/
+out/
+*.mp4
+*.avi
+*.csv
+*.png
+*.jpg
+*.json
+
+# Exceptions: keep calibration JSONs and doc files
+!doc/**/*.json
+!doc/**/*.csv
+!doc/**/*.png
+
+# Secrets
+.env
+*.key
+*.pem
