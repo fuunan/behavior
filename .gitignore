@@ -21,7 +21,7 @@ env/
 .DS_Store
 Thumbs.db
 
-# Project output (video/analysis data)
+# Project output (video/analysis/tracking data)
 split/
 tracked/
 analyzed/
@@ -34,10 +34,12 @@ out/
 *.jpg
 *.json
 
-# Exceptions: keep calibration JSONs and doc files
+# Exceptions: keep config/project JSONs and doc files
+!pyproject.toml
 !doc/**/*.json
 !doc/**/*.csv
 !doc/**/*.png
+!behavior_app/**/*.json
 
 # Secrets
 .env

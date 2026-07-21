@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=75.8.0"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "behaviorapp"
+version = "1.0.0"
+description = "动物行为学分析平台"
+requires-python = ">=3.10"
+dependencies = [
+    "pyside6>=6.5",
+    "opencv-python>=4.8",
+    "pandas",
+    "numpy",
+    "scipy",
+]
