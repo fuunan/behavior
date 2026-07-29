@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>BehaviorApp v2.0.0 系统架构与设计文档</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap');
+
+  :root {
+    --bg-primary: #1a1a2e;
+    --bg-secondary: #16213e;
+    --bg-tertiary: #0f3460;
+    --bg-card: #222244;
+    --text-primary: #e0e0e0;
+    --text-secondary: #a0a0b0;
+    --text-heading: #ffffff;
+    --accent-blue: #378ADD;
+    --accent-green: #1D9E75;
+    --accent-purple: #7F77DD;
+    --accent-amber: #EF9F27;
+    --accent-coral: #D85A30;
+    --border: rgba(255,255,255,0.1);
+    --radius: 8px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Noto Sans SC', sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    line-height: 1.7;
+    padding: 40px 20px;
+  }
+
+  .container {
+    max-width: 960px;
+    margin: 0 auto;
+  }
+
+  h1 {
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--text-heading);
+    margin-bottom: 8px;
+    border-bottom: 2px solid var(--accent-blue);
+    padding-bottom: 12px;
+  }
+
+  .subtitle {
+    color: var(--text-secondary);
+    font-size: 15px;
+    margin-bottom: 32px;
+  }
+
+  h2 {
+    font-size: 20px;
+    font-weight: 500;
+    color: var(--text-heading);
+    margin-top: 40px;
+    margin-bottom: 16px;
+    padding-left: 12px;
+    border-left: 3px solid var(--accent-blue);
+  }
+
+  h3 {
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--accent-blue);
+    margin-top: 24px;
+    margin-bottom: 12px;
+  }
+
+  p {
+    margin-bottom: 12px;
+    font-size: 14px;
+  }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 24px;
+    margin-bottom: 20px;
+  }
+
+  .card-title {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--text-heading);
+    margin-bottom: 12px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 16px;
+    font-size: 13px;
+  }
+
+  th, td {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+  }
+
+  th {
+    font-weight: 500;
+    color: var(--accent-blue);
+    background: rgba(55,138,221,0.1);
+  }
+
+  td {
+    color: var(--text-primary);
+  }
+
+  code {
+    background: rgba(127,119,221,0.15);
+    color: #CECBF6;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-family: 'Consolas', monospace;
+  }
+
+  .tag {
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 500;
+    margin: 2px 4px;
+  }
+
+  .tag-blue { background: rgba(55,138,221,0.2); color: #B5D4F4; }
+  .tag-green { background: rgba(29,158,117,0.2); color: #9FE1CB; }
+  .tag-purple { background: rgba(127,119,221,0.2); color: #CECBF6; }
+  .tag-amber { background: rgba(239,159,39,0.2); color: #FAC775; }
+  .tag-coral { background: rgba(216,90,48,0.2); color: #F0997B; }
+
+  .arch-diagram {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px;
+    margin: 20px 0;
+    font-size: 13px;
+    line-height: 1.5;
+    overflow-x: auto;
+  }
+
+  .arch-diagram .layer {
+    margin-bottom: 8px;
+    padding: 8px 16px;
+    border-radius: 6px;
+  }
+
+  .flow-box {
+    display: inline-block;
+    padding: 6px 14px;
+    border-radius: 6px;
+    margin: 4px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .metric-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+
+  .metric {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+
+  .metric-value {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--accent-blue);
+  }
+
+  .metric-label {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-top: 4px;
+  }
+
+  .section-divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 36px 0;
+  }
+
+  .ul-list {
+    list-style: none;
+    padding-left: 0;
+    margin-bottom: 16px;
+  }
+
+  .ul-list li {
+    padding: 6px 0;
+    padding-left: 20px;
+    position: relative;
+    font-size: 14px;
+  }
+
+  .ul-list li::before {
+    content: '>';
+    position: absolute;
+    left: 0;
+    color: var(--accent-blue);
+    font-weight: 700;
+  }
+
+  .highlight {
+    color: var(--accent-amber);
+    font-weight: 500;
+  }
+
+  .toc {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 24px;
+    margin-bottom: 24px;
+  }
+
+  .toc a {
+    color: var(--accent-blue);
+    text-decoration: none;
+    font-size: 14px;
+  }
+
+  .toc a:hover {
+    text-decoration: underline;
+  }
+
+  .toc ol {
+    padding-left: 20px;
+  }
+
+  .toc li {
+    margin-bottom: 6px;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+
+<h1>BehaviorApp v2.0.0 系统架构与设计文档</h1>
+<p class="subtitle">实验鼠行为学数据管理分析平台 — 多用户协作版本 | 更新日期：2026-07-23</p>
+
+<div class="toc">
+  <div class="card-title">目录</div>
+  <ol>
+    <li><a href="#overview">项目概述与架构演进</a></li>
+    <li><a href="#architecture">系统分层架构</a></li>
+    <li><a href="#modules">核心模块详解</a></li>
+    <li><a href="#dataflow">数据流与流水线</a></li>
+    <li><a href="#database">数据库模型</a></li>
+    <li><a href="#frontend">前端架构</a></li>
+    <li><a href="#deployment">部署架构</a></li>
+    <li><a href="#api">API 路由设计</a></li>
+    <li><a href="#patterns">设计模式与技术亮点</a></li>
+  </ol>
+</div>
+
+<div class="metric-grid">
+  <div class="metric"><div class="metric-value">12</div><div class="metric-label">数据库表</div></div>
+  <div class="metric"><div class="metric-value">7</div><div class="metric-label">API 路由组</div></div>
+  <div class="metric"><div class="metric-value">4</div><div class="metric-label">分析范式引擎</div></div>
+  <div class="metric"><div class="metric-value">6</div><div class="metric-label">前端页面</div></div>
+  <div class="metric"><div class="metric-value">5</div><div class="metric-label">Docker 服务</div></div>
+</div>
+
+<section id="overview">
+<h2>1. 项目概述与架构演进</h2>
+
+<div class="card">
+<div class="card-title">从 v1.x 到 v2.0 的架构跃迁</div>
+<p>BehaviorApp 是一个服务于生物医学和神经科学实验室的<span class="highlight">实验鼠行为学数据管理分析平台</span>。v2.0.0 将架构从单机桌面应用升级为多用户协作的 Web 平台。</p>
+
+<table>
+<tr><th>维度</th><th>v1.x (桌面版)</th><th>v2.0.0 (Web 版)</th></tr>
+<tr><td>架构模式</td><td>单机 PySide6 桌面应用</td><td>前后端分离 + 多客户端</td></tr>
+<tr><td>数据存储</td><td>文件系统 (JSON + 目录)</td><td>PostgreSQL + 文件存储抽象</td></tr>
+<tr><td>用户系统</td><td>无 (单用户)</td><td>多用户 + JWT + RBAC</td></tr>
+<tr><td>异步计算</td><td>QThread 本地线程</td><td>Celery + Redis 分布式队列</td></tr>
+<tr><td>客户端</td><td>PySide6 GUI</td><td>React Web + SDK + CLI + 桌面壳</td></tr>
+<tr><td>部署方式</td><td>PyInstaller exe</td><td>Docker Compose + Nginx</td></tr>
+</table>
+
+<p>关键变化：<span class="highlight">文件系统不再是唯一真相源</span>，PostgreSQL 成为结构化数据的主存储，文件存储通过 <code>AbstractFileStore</code> 抽象层管理。</p>
+</div>
+</section>
+
+<hr class="section-divider">
+
+<section id="architecture">
+<h2>2. 系统分层架构</h2>
+
+<div class="arch-diagram">
+<pre style="color: #e0e0e0;">
+┌──────────────────────────────────────────────────────────────────┐
+│                    客户端层 (Client Tier)                         │
+│   React Web 前端 │ PySide6 桌面壳 │ Python SDK │ CLI 工具       │
+├──────────────────────────────────────────────────────────────────┤
+│                    API 网关层 (Gateway Tier)                      │
+│   Nginx 反向代理 → FastAPI (async)                                │
+│   Auth │ Projects │ Mice │ Experiments │ Pipelines │ Tools       │
+├──────────────────────────────────────────────────────────────────┤
+│                    业务服务层 (Service Tier)                       │
+│   AuthService │ ProjectService │ MouseService │ PipelineService  │
+│   PipelineRunner (Tool Registry + Step Executor)                  │
+├──────────────────────────────────────────────────────────────────┤
+│                    计算引擎层 (Engine Tier)                        │
+│   ┌─────────────────────┐   ┌──────────────────────┐            │
+│   │ Analysis Engine      │   │ Pipeline Module      │            │
+│   │ OF │ NOR │ EPM │ 3CT │   │ Splitter │ Tracker  │            │
+│   └─────────────────────┘   │ FileUtils │ Visualizer│            │
+│                              └──────────────────────┘            │
+├──────────────────────────────┬───────────────────────────────────┤
+│   数据持久层 (Data Tier)      │   异步计算层 (Async Tier)         │
+│   PostgreSQL (12 tables)     │   Celery Worker + Redis           │
+│   LocalFileStore             │   split / track / analyze tasks   │
+└──────────────────────────────┴───────────────────────────────────┘
+</pre>
+</div>
+
+<div class="card">
+<div class="card-title">架构约束红线</div>
+<ul class="ul-list">
+  <li>API 层与 Service 层严格分离：路由只做参数校验和响应格式化，业务逻辑全在 Service</li>
+  <li>Analysis Engine 实现 <code>AnalyzerProtocol</code> 协议，通过 <code>ANALYZER_REGISTRY</code> 注册表分发</li>
+  <li>文件存储通过 <code>AbstractFileStore</code> 抽象，当前实现为 <code>LocalFileStore</code>，可替换为云存储</li>
+  <li>Celery Worker 不直接访问数据库写操作，结果通过 <code>PipelineRun</code> 表状态更新传递</li>
+  <li>前端通过 <code>client.ts</code> 统一 HTTP 调用层，所有 API 请求携带 JWT Token</li>
+</ul>
+</div>
+</section>
+
+<hr class="section-divider">
+
+<section id="modules">
+<h2>3. 核心模块详解</h2>
+
+<h3>3.1 认证模块 (Auth)</h3>
+<div class="card">
+<p><span class="tag tag-blue">auth.py</span> <span class="tag tag-green">auth_service.py</span></p>
+<p>基于 JWT 的认证系统，支持用户注册、登录、Token 管理。</p>
+<ul class="ul-list">
+  <li>注册：邮箱 + 密码 + 显示名 → 可选绑定组织</li>
+  <li>登录：邮箱 + 密码 → JWT access_token (24h 有效期)</li>
+  <li>角色：owner / admin / researcher / viewer 四级 RBAC</li>
+  <li>API Token：支持长效 API Token，用于 SDK/CLI 自动化场景</li>
+</ul>
+<p>密码存储使用 <code>passlib[bcrypt]</code>，Token 使用 <code>python-jose</code> HS256 算法。</p>
+</div>
+
+<h3>3.2 项目与鼠房管理模块</h3>
+<div class="card">
+<p><span class="tag tag-blue">projects.py</span> <span class="tag tag-green">mice.py</span> <span class="tag tag-purple">project_service.py</span> <span class="tag tag-purple">mouse_service.py</span></p>
+<p>多租户项目管理，每个项目绑定一个 Organization（实验室/课题组）。</p>
+<ul class="ul-list">
+  <li>Project：项目的元数据容器，包含小鼠列表和实验列表</li>
+  <li>Mouse：核心实体，包含耳标、品系、基因型、性别、出生日期、笼位、父母、状态</li>
+  <li>LifeEvent：生命周期事件（出生/离乳/基因鉴定/进入实验/处死）</li>
+  <li>Strain：品系定义，与 Mouse 通过 strain_id FK 关联</li>
+</ul>
+<p>支持批量更新 (<code>/mice/batch</code>)、生命周期事件添加、元数据过滤查询。</p>
+</div>
+
+<h3>3.3 实验与流水线模块</h3>
+<div class="card">
+<p><span class="tag tag-amber">experiments.py</span> <span class="tag tag-amber">pipelines.py</span> <span class="tag tag-amber">pipeline_service.py</span> <span class="tag tag-amber">pipeline_runner.py</span></p>
+<p>实验是流水线的执行单元，每次实验绑定一个范式（OF/NOR/EPM/3CT）和一组小鼠。</p>
+
+<p><strong>PipelineRunner</strong> 是 v2.0 的核心调度器：</p>
+<ul class="ul-list">
+  <li>接收步骤列表 (<code>PipelineConfig.steps</code>)，按 <code>order</code> 顺序执行</li>
+  <li>每个步骤映射到一个 <code>Tool</code>（通过 <code>TOOL_REGISTRY</code> 查找）</li>
+  <li>支持 <code>needs_user_input</code> 暂停机制（如分割步骤需要用户指定象限分配）</li>
+  <li>上下文通过 <code>PipelineContext</code> 在步骤间传递</li>
+  <li>状态流转：pending → running → <code>waiting_input</code> → done / error</li>
+</ul>
+
+<p><strong>Celery Worker</strong> 处理重计算：</p>
+<ul class="ul-list">
+  <li><code>pipeline.split</code>：调用 <code>split_one_video()</code> 分割四象限视频</li>
+  <li><code>pipeline.track</code>：调用 <code>track_one_mouse()</code> 追踪小鼠轨迹</li>
+  <li><code>pipeline.analyze</code>：从 <code>ANALYZER_REGISTRY</code> 分发分析任务</li>
+</ul>
+</div>
+
+<h3>3.4 分析引擎模块</h3>
+<div class="card">
+<p><span class="tag tag-green">OFAnalyzer</span> <span class="tag tag-blue">NORAnalyzer</span> <span class="tag tag-amber">EPMAnalyzer</span> <span class="tag tag-coral">ThreeChamberAnalyzer</span></p>
+<p>四种范式分析器均实现 <code>AnalyzerProtocol</code> 协议：</p>
+<table>
+<tr><th>范式</th><th>核心指标</th><th>算法要点</th></tr>
+<tr><td><code>OF</code> 旷场</td><td>total_dist, velocity, center_time, center_entries</td><td>Center/periphery 50% 矩形判定，像素→厘米换算</td></tr>
+<tr><td><code>NOR</code> 新物体识别</td><td>DI (辨别指数), PI (偏好指数), T_novel, T_familiar</td><td>Familiar/novel 圈探索区，HoughCircles 自动物体检测</td></tr>
+<tr><td><code>EPM</code> 十字高架</td><td>open_time, close_time, open_pct, open_entries</td><td>shapely Polygon 质心包含判定，开/闭臂矩形组</td></tr>
+<tr><td><code>3CT</code> 三箱社交</td><td>SI, SNI, chamber_time, interaction_time</td><td>三阶段（适应/偏好/新颖性），腔室判定 + 交互区判定</td></tr>
+</table>
+</div>
+
+<h3>3.5 Pipeline 模块</h3>
+<div class="card">
+<p><span class="tag tag-purple">splitter.py</span> <span class="tag tag-purple">tracker.py</span> <span class="tag tag-purple">file_utils.py</span> <span class="tag tag-purple">visualizer.py</span></p>
+<ul class="ul-list">
+  <li><code>split_one_video()</code>：四象限分割 + 运动检测跳过空象限</li>
+  <li><code>track_one_mouse()</code>：背景差分追踪，随机种子可复现，支持掩膜限定</li>
+  <li><code>imread_cn / imwrite_cn</code>：中文路径安全读写绕过 OpenCV 限制</li>
+  <li><code>visualizer.py</code>：轨迹图和热力图渲染</li>
+</ul>
+</div>
+
+<h3>3.6 文件存储抽象</h3>
+<div class="card">
+<p><span class="tag tag-green">AbstractFileStore</span> <span class="tag tag-green">LocalFileStore</span></p>
+<p>存储层通过 <code>AbstractFileStore</code> 接口抽象，当前仅实现 <code>LocalFileStore</code>（本地文件系统），可扩展为 S3/OSS 等云存储。接口定义：</p>
+<ul class="ul-list">
+  <li><code>save(local_path, store_key)</code> → 存储路径</li>
+  <li><code>get_path(store_key)</code> → 本地路径或 None</li>
+  <li><code>exists(store_key)</code> → bool</li>
+  <li><code>delete(store_key)</code> → bool</li>
+</ul>
+</div>
+</section>
+
+<hr class="section-divider">
+
+<section id="dataflow">
+<h2>4. 数据流与流水线</h2>
+
+<div class="arch-diagram">
+<pre style="color: #e0e0e0;">
+完整处理数据流:
+
+  用户上传视频 (raw/*.mp4)
+       │
+       ▼
+  [Split 分割] ─→ 四象限子视频 → 存入 ExperimentFile(video)
+       │
+       ▼
+  [Track 追踪] ─→ tracking.csv + background.png → ExperimentFile(tracking_csv)
+       │
+       ▼
+  [Calibrate 标定] ─→ calibration.json (ROI配置) → ExperimentFile(calibration)
+       │
+       ▼
+  [Analyze 分析] ─→ 4种范式分发
+       │              ├─ OF → indicators dict + route_png + heatmap_png
+       │              ├─ NOR → DI/PI + 探索区时间
+       │              ├─ EPM → 开闭臂时间/次数
+       │              └─ 3CT → SI/SNI + 腔室时间
+       │
+       ▼
+  AnalysisResult 表 (indicators JSON) + ExperimentFile(analyzed_all, route_png, heatmap_png)
+       │
+       ▼
+  [Aggregate 聚合] ─→ 跨小鼠指标汇总
+       │
+       ▼
+  [Export 导出] ─→ CSV / Tidy / GraphPad Prism 格式
+</pre>
+</div>
+
+<div class="card">
+<div class="card-title">请求-响应数据流 (同步路径)</div>
+<pre style="color: #e0e0e0; font-size: 13px;">
+React 前端 → client.ts → HTTP + JWT → Nginx(:80) → FastAPI(:8000)
+    │                                                          │
+    │  /api/v1/projects     → projects.py → ProjectService → PostgreSQL
+    │  /api/v1/mice          → mice.py     → MouseService   → PostgreSQL
+    │  /api/v1/experiments   → experiments.py → ExperimentService → PostgreSQL
+    │  /api/v1/pipelines/*   → pipelines.py → PipelineService → Celery Worker
+    │  /api/v1/tools/*       → tools.py    → Tool Registry → PipelineRunner
+</pre>
+</div>
+
+<div class="card">
+<div class="card-title">异步计算数据流 (Celery 路径)</div>
+<pre style="color: #e0e0e0; font-size: 13px;">
+FastAPI → PipelineService → Redis broker → Celery Worker
+    │                                       │
+    │   split_video task                     │ → split_one_video() → 文件存储
+    │   track_mouse task                     │ → track_one_mouse() → 文件存储
+    │   analyze_mouse task                   │ → ANALYZER_REGISTRY[paradigm] → 结果
+    │                                       │
+    │   ← Redis result_backend ← 状态回调    │ → PipelineRun 表更新
+</pre>
+</div>
+</section>
+
+<hr class="section-divider">
+
+<section id="database">
+<h2>5. 数据库模型 (12 张表)</h2>
+
+<div class="card">
+<div class="card-title">表概览</div>
+<table>
+<tr><th>表名</th><th>核心字段</th><th>关系</th><th>说明</th></tr>
+<tr><td><code>organizations</code></td><td>id, name</td><td>→ users, projects</td><td>多租户实验室</td></tr>
+<tr><td><code>users</code></td><td>email, password_hash, role, org_id</td><td>→ organization, api_tokens</td><td>用户与认证</td></tr>
+<tr><td><code>api_tokens</code></td><td>user_id, name, token_hash, scopes</td><td>→ user</td><td>长效 API Token</td></tr>
+<tr><td><code>projects</code></td><td>name, org_id, created_by</td><td>→ organization, mice, experiments</td><td>项目容器</td></tr>
+<tr><td><code>strains</code></td><td>name, background, coat_color</td><td>→ mice</td><td>品系定义</td></tr>
+<tr><td><code>mice</code></td><td>mouse_id, sex, genotype, strain_id, project_id</td><td>→ project, strain, life_events</td><td>小鼠核心实体</td></tr>
+<tr><td><code>life_events</code></td><td>mouse_id, event_type, event_date</td><td>→ mouse</td><td>生命周期事件</td></tr>
+<tr><td><code>experiments</code></td><td>name, paradigm, status, params JSON</td><td>→ project, experiment_mice</td><td>实验定义</td></tr>
+<tr><td><code>experiment_mice</code></td><td>experiment_id, mouse_id, quadrant, status</td><td>→ experiment, mouse</td><td>实验-小鼠关联</td></tr>
+<tr><td><code>experiment_files</code></td><td>experiment_id, file_type, file_path</td><td>→ experiment</td><td>实验产出文件</td></tr>
+<tr><td><code>analysis_results</code></td><td>experiment_id, mouse_id, paradigm, indicators JSON</td><td>→ experiment</td><td>分析结果指标</td></tr>
+<tr><td><code>pipeline_runs</code></td><td>experiment_id, step, status, error_message</td><td>→ experiment</td><td>流水线执行状态</td></tr>
+<tr><td><code>pipeline_configs</code></td><td>steps JSON, project_id</td><td>→ project</td><td>流水线步骤配置</td></tr>
+</table>
+</div>
+
+<div class="card">
+<div class="card-title">核心关系链</div>
+<pre style="color: #e0e0e0; font-size: 13px;">
+Organization ──1:N──→ User ──1:N──→ ApiToken
+Organization ──1:N──→ Project ──1:N──→ Mouse ──1:N──→ LifeEvent
+                                  │                   ──1:N──→ ExperimentMouse
+                                  ──1:N──→ Experiment ──1:N──→ ExperimentMouse
+                                              │         ──1:N──→ ExperimentFile
+                                              │         ──1:N──→ AnalysisResult
+                                              │         ──1:N──→ PipelineRun
+                                              ──1:N──→ PipelineConfig
+Strain ──1:N──→ Mouse
+</pre>
+</div>
+</section>
+
+<hr class="section-divider">
+
+<section id="frontend">
+<h2>6. 前端架构</h2>
+
+<div class="card">
+<div class="card-title">技术栈</div>
+<p>React 18 + TypeScript + Ant Design 5 + Vite</p>
+<table>
+<tr><th>文件</th><th>职责</th></tr>
+<tr><td><code>pages/DashboardPage.tsx</code></td><td>项目列表，创建/删除项目</td></tr>
+<tr><td><code>pages/LoginPage.tsx</code></td><td>用户登录</td></tr>
+<tr><td><code>pages/RegisterPage.tsx</code></td><td>用户注册</td></tr>
+<tr><td><code>pages/ColonyPage.tsx</code></td><td>鼠房管理：小鼠 CRUD、品系筛选、生命周期</td></tr>
+<tr><td><code>pages/ExperimentPage.tsx</code></td><td>实验管理：创建实验、执行流水线步骤</td></tr>
+<tr><td><code>pages/AnalysisPage.tsx</code></td><td>结果聚合与导出 (CSV/Tidy/Prism)</td></tr>
+</table>
+</div>
+
+<div class="card">
+<div class="card-title">API 调用层</div>
+<table>
+<tr><th>文件</th><th>职责</th></tr>
+<tr><td><code>api/client.ts</code></td><td>httpx 客户端配置，JWT Token 拦截器</td></tr>
+<tr><td><code>api/auth.ts</code></td><td>login / register API</td></tr>
+<tr><td><code>api/projects.ts</code></td><td>listProjects / createProject / deleteProject</td></tr>
+<tr><td><code>api/mice.ts</code></td><td>listMice / createMouse / updateMouse / batchUpdate</td></tr>
+<tr><td><code>api/experiments.ts</code></td><td>listExperiments / createExperiment / deleteExperiment</td></tr>
+<tr><td><code>api/pipelines.ts</code></td><td>splitVideos / trackMice / analyzeExperiment / aggregate / export</td></tr>
+<tr><td><code>api/pipelineConfigs.ts</code></td><td>PipelineConfig CRUD</td></tr>
+<tr><td><code>api/tools.ts</code></td><td>工具调用 API</td></tr>
+</table>
+</div>
+</section>
+
+<hr class="section-divider">
+
+<section id="deployment">
+<h2>7. 部署架构</h2>
+
+<div class="arch-diagram">
+<pre style="color: #e0e0e0;">
+Docker Compose 拓扑:
+
+  ┌─────────────────────────────────────────┐
+  │  Nginx (:80)                             │
+  │  ├── / → web/dist (React SPA)            │
+  │  ├── /api → api:8000 (FastAPI)           │
+  │  └── /docs → api:8000/docs (Swagger)     │
+  └────────────────┬────────────────────────┘
+                   │
+  ┌────────────────▼────────────────────────┐
+  │  API Server (FastAPI :8000)              │
+  │  ├── SQLAlchemy async → PostgreSQL       │
+  │  ├── Celery client → Redis broker        │
+  │  └──────────────────────────────────────┘
+                   │
+       ┌──────────┼──────────┐
+       │          │          │
+  ┌────▼────┐ ┌──▼───┐ ┌──▼──────┐
+  │ Worker  │ │ PG   │ │ Redis   │
+  │ Celery  │ │ :5432│ │ :6379   │
+  └─────────┘ └──────┘ └─────────┘
+
+  共享卷:
+  - postgres_data: 数据库持久存储
+  - redis_data: Redis AOF 持久化
+  - files_data: 实验文件存储 (/data/files)
+</pre>
+</div>
+
+<div class="card">
+<div class="card-title">服务配置</div>
+<table>
+<tr><th>服务</th><th>镜像</th><th>端口</th><th>依赖</th></tr>
+<tr><td>postgres</td><td>postgres:15-alpine</td><td>:5432 (内部)</td><td>—</td></tr>
+<tr><td>redis</td><td>redis:7-alpine</td><td>:6379 (内部)</td><td>—</td></tr>
+<tr><td>api</td><td>Dockerfile.api</td><td>:8000 (内部)</td><td>postgres, redis</td></tr>
+<tr><td>worker</td><td>Dockerfile.worker</td><td>无暴露端口</td><td>postgres, redis</td></tr>
+<tr><td>nginx</td><td>nginx:1.25-alpine</td><td>:80 (外部)</td><td>api</td></tr>
+</table>
+</div>
+</section>
+
+<hr class="section-divider">
+
+<section id="api">
+<h2>8. API 路由设计</h2>
+
+<div class="card">
+<div class="card-title">v1 API 路由注册</div>
+<table>
+<tr><th>路由组</th><th>前缀</th><th>核心端点</th></tr>
+<tr><td>认证</td><td><code>/api/v1/auth</code></td><td>POST register, POST login</td></tr>
+<tr><td>项目</td><td><code>/api/v1/projects</code></td><td>GET list, POST create, DELETE delete</td></tr>
+<tr><td>小鼠</td><td><code>/api/v1/mice</code></td><td>GET list, POST create, PATCH update, POST batch</td></tr>
+<tr><td>实验</td><td><code>/api/v1/experiments</code></td><td>GET list, POST create, DELETE delete</td></tr>
+<tr><td>流水线</td><td><code>/api/v1/pipelines</code></td><td>POST split, POST track, POST analyze, POST aggregate, POST export</td></tr>
+<tr><td>流水线配置</td><td><code>/api/v1/pipeline-configs</code></td><td>CRUD 步骤配置</td></tr>
+<tr><td>工具</td><td><code>/api/v1/tools</code></td><td>工具调用与进度查询</td></tr>
+</table>
+<p>所有 API（除 <code>/auth/*</code> 外）需在请求头携带 <code>Authorization: Bearer &lt;token&gt;</code>。</p>
+</div>
+
+<div class="card">
+<div class="card-title">API ↔ 前端接口对照 (已实现)</div>
+<table>
+<tr><th>API 端点</th><th>前端页面</th><th>状态</th></tr>
+<tr><td>/auth/register, /auth/login</td><td>LoginPage / RegisterPage</td><td>✅</td></tr>
+<tr><td>/projects GET/POST/DELETE</td><td>DashboardPage</td><td>✅</td></tr>
+<tr><td>/mice GET/POST/PATCH/batch</td><td>ColonyPage</td><td>✅</td></tr>
+<tr><td>/mice/{id}/life-events POST</td><td>ColonyPage (详情Drawer)</td><td>⚠️ 未接</td></tr>
+<tr><td>/experiments GET/POST/DELETE</td><td>ExperimentPage</td><td>✅</td></tr>
+<tr><td>/pipelines/split/track/analyze</td><td>ExperimentPage</td><td>✅</td></tr>
+<tr><td>/pipelines/aggregate/export</td><td>AnalysisPage</td><td>✅</td></tr>
+</table>
+</div>
+</section>
+
+<hr class="section-divider">
+
+<section id="patterns">
+<h2>9. 设计模式与技术亮点</h2>
+
+<h3>9.1 协议驱动扩展 (AnalyzerProtocol)</h3>
+<div class="card">
+<p>分析引擎使用 <code>Protocol</code> (Python structural typing) 定义接口，新范式只需实现 <code>analyze(tracking_df, params) → AnalysisResult</code> 并注册到 <code>ANALYZER_REGISTRY</code>，无需修改调度代码。</p>
+</div>
+
+<h3>9.2 Tool Registry + PipelineRunner</h3>
+<div class="card">
+<p>流水线步骤通过 <code>TOOL_REGISTRY</code> 将步骤类型映射到具体 Tool 类。PipelineRunner 按步骤列表顺序执行，支持：</p>
+<ul class="ul-list">
+  <li><code>waiting_input</code> 暂停：需要用户指定象限分配时暂停，前端提供输入后 <code>resume()</code></li>
+  <li><code>PipelineContext</code>：步骤间数据传递的上下文对象</li>
+  <li>错误自动暂停：步骤执行失败时暂停，等待修复</li>
+</ul>
+</div>
+
+<h3>9.3 存储抽象 (AbstractFileStore)</h3>
+<div class="card">
+<p>文件存储层通过 ABC 接口抽象，当前 <code>LocalFileStore</code> 将文件存于 <code>/data/files</code>，未来可无缝替换为 S3/OSS，Service 层无需任何改动。</p>
+</div>
+
+<h3>9.4 多客户端统一接入</h3>
+<div class="card">
+<p>所有客户端（React Web、PySide6 桌面壳、Python SDK、CLI）共享同一套 API，认证通过 JWT Token。桌面端通过 <code>QWebEngineView</code> 嵌入 Web 前端，SDK 和 CLI 通过 <code>httpx</code> 直接调用。</p>
+</div>
+
+<h3>9.5 种子可复现追踪</h3>
+<div class="card">
+<p>追踪算法使用视频文件名哈希作为 <code>np.random.RandomState</code> 种子，保证同一视频每次追踪结果完全一致，满足科学实验的可复现性要求。</p>
+</div>
+
+<h3>9.6 TimestampMixin 统一审计</h3>
+<div class="card">
+<p>所有 ORM 模型继承 <code>TimestampMixin</code>，自动注入 <code>created_at</code> 和 <code>updated_at</code> 字段，提供统一的数据变更审计能力。</p>
+</div>
+
+<hr class="section-divider">
+
+<div class="card">
+<div class="card-title">已知缺口与演进方向</div>
+<ul class="ul-list">
+  <li><code>/mice/{id}/life-events POST</code>：前端 ColonyPage Detail Drawer 未接生命周期事件 API (⚠️ 低优先级)</li>
+  <li>文件存储：当前仅 <code>LocalFileStore</code>，S3/OSS 实现待开发</li>
+  <li>标定交互：Web 前端缺少拖拽式 ROI 标定控件（v1.x 的 MovableRect/MovableCircle 为 Qt 实现）</li>
+  <li>实时进度：Celery 任务进度推送尚未通过 WebSocket 传递到前端</li>
+  <li>v1.x 兼容：<code>v1_import.py</code> 提供数据迁移，但文件结构映射仍需人工校验</li>
+</ul>
+</div>
+
+<footer style="text-align: center; color: var(--text-secondary); font-size: 12px; margin-top: 40px;">
+  BehaviorApp v2.0.0 系统架构与设计文档 | 生成日期 2026-07-23 | 基于 CODE_WIKI.md + 源码分析
+</footer>
+
+</div>
+</body>
+</html>

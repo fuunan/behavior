@@ -2,46 +2,63 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
 dist/
 build/
-*.spec
 
-# Virtual environment
-venv/
+# Virtual environments
 .venv/
+venv/
 env/
 
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
+# JavaScript
+web/node_modules/
+web/dist/
+web/*.tsbuildinfo
+web/test-results/
+web/playwright-report/
+test-results/
+legacy/prototypes/**/node_modules/
+legacy/prototypes/**/dist/
+# ux-preview is an independent historical Git checkout, not part of this repo.
+legacy/prototypes/ux-preview/
 
-# OS
-.DS_Store
-Thumbs.db
+# Runtime data: keep only the directory contract
+data/*
+!data/README.md
+raw/*
+!raw/README.md
 
-# Project output (video/analysis/tracking data)
+# Large local test videos
+tests/fixtures/videos/
+
+# Local databases and media generated outside data/
+*.db
+*.db-shm
+*.db-wal
+*.mp4
+*.avi
+
+# Generated analysis output
 split/
 tracked/
 analyzed/
 output/
 out/
-*.mp4
-*.avi
-*.csv
-*.png
-*.jpg
-*.json
-
-# Exceptions: keep config/project JSONs and doc files
-!pyproject.toml
-!doc/**/*.json
-!doc/**/*.csv
-!doc/**/*.png
-!behavior_app/**/*.json
 
 # Secrets
 .env
+.env.*
+!.env.example
 *.key
 *.pem
+
+# Tool and OS state
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo

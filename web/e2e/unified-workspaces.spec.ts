@@ -1,0 +1,199 @@
+import { expect, test } from '@playwright/test'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+let backend: ChildProcess
+let runtimeDir: string
+let videoPath: string
+let trackingCsv: string
+
+function windowsSqliteUrl(filePath: string) {
+  return `sqlite+aiosqlite:///${filePath.replaceAll('\\', '/')}`
+}
+
+function createTestVideo(filePath: string) {
+  const script = [
+    'import cv2, numpy as np, sys',
+    'writer=cv2.VideoWriter(sys.argv[1], cv2.VideoWriter_fourcc(*"MJPG"), 10, (640,480))',
+    'frame=np.full((480,640,3), 220, dtype=np.uint8)',
+    'cv2.rectangle(frame, (70,50), (570,430), (40,40,40), 5)',
+    '[writer.write(frame) for _ in range(5)]',
+    'writer.release()',
+  ].join(';')
+  const result = spawnSync(
+    process.platform === 'win32' ? 'python' : 'python3',
+    ['-c', script, filePath],
+  )
+  if (result.status !== 0) throw new Error(result.stderr.toString())
+}
+
+async function waitForServer() {
+  const deadline = Date.now() + 30_000
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch('http://127.0.0.1:18765/health')
+      if (response.ok) return
+    } catch {
+      // 后端仍在启动。
+    }
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
+  throw new Error('BehaviorApp browser E2E server did not start')
+}
+
+test.beforeAll(async () => {
+  runtimeDir = mkdtempSync(path.join(tmpdir(), 'behaviorapp-five-workflows-'))
+  videoPath = path.join(runtimeDir, 'mouse-01_trial1_2026-07-25.avi')
+  createTestVideo(videoPath)
+  trackingCsv = path.join(runtimeDir, 'tracking.csv')
+  const rows = ['X,Y']
+  for (let index = 0; index < 180; index += 1) {
+    rows.push(`${150 + (index * 6) % 700},${150 + (index * 9) % 700}`)
+  }
+  writeFileSync(trackingCsv, rows.join('\n'))
+
+  const projectRoot = path.resolve(process.cwd(), '..')
+  backend = spawn(
+    process.platform === 'win32' ? 'python' : 'python3',
+    ['-m', 'uvicorn', 'backend.app.main:app', '--host', '127.0.0.1', '--port', '18765', '--log-level', 'warning'],
+    {
+      cwd: projectRoot,
+      env: {
+        ...process.env,
+        DATABASE_URL: windowsSqliteUrl(path.join(runtimeDir, 'five-workflows.db')),
+        FILE_STORAGE_ROOT: path.join(runtimeDir, 'files'),
+        RAW_LIBRARY_ROOT: path.join(runtimeDir, 'raw'),
+        STANDALONE_MODE: 'true',
+        DEBUG: 'false',
+      },
+      stdio: 'ignore',
+    },
+  )
+  await waitForServer()
+})
+
+test.afterAll(() => {
+  backend?.kill()
+})
+
+test('OF, NOR, EPM and 3CT use the same complete researcher workflow', async ({ page }) => {
+  const cases = [
+    { code: 'OF', label: '旷场 (OF)', name: '统一旷场验收', result: '旷场分析结果' },
+    { code: 'NOR', label: '新物体识别 (NOR)', name: '统一新物体验收', result: '新物体识别分析结果' },
+    { code: 'EPM', label: '十字高架 (EPM)', name: '统一十字高架验收', result: '十字高架分析结果' },
+    { code: '3CT', label: '三箱社交 (3CT)', name: '统一三箱验收', result: '三箱社交分析结果' },
+  ]
+
+  await page.goto('/')
+  await page.getByRole('button', { name: '新建项目' }).click()
+  await page.getByPlaceholder('项目名称').fill('五范式统一工作台验收')
+  await page.locator('.ant-modal .ant-btn-primary').click()
+  await page.getByText('五范式统一工作台验收', { exact: true }).click()
+  await page.getByRole('button', { name: '添加小鼠' }).click()
+  const mouseDialog = page.getByRole('dialog', { name: '添加小鼠' })
+  await mouseDialog.getByLabel('小鼠名称').fill('UNIFIED-M01')
+  await page.locator('.ant-modal:visible .ant-btn-primary').click()
+  const mouseRow = page.getByRole('row').filter({ hasText: 'UNIFIED-M01' })
+  await mouseRow.getByRole('button', { name: '实验数据与分析' }).click()
+
+  for (const item of cases) {
+    await page.getByRole('button', { name: '新建实验记录' }).click()
+    const experimentDialog = page.getByRole('dialog', { name: '新建实验记录' })
+    await experimentDialog.getByLabel('实验名称').fill(item.name)
+    await experimentDialog.locator('.ant-select').first().click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+      .filter({ hasText: item.label })
+      .click()
+    await page.locator('.ant-modal:visible .ant-btn-primary').click()
+    await expect(page.getByRole('cell', { name: item.name, exact: true })).toBeVisible()
+  }
+
+  for (const item of cases) {
+    if (!(await page.getByRole('cell', { name: item.name, exact: true }).isVisible())) {
+      await page.getByRole('row').filter({ hasText: 'UNIFIED-M01' })
+        .getByRole('button', { name: '实验数据与分析' }).click()
+    }
+    const mouseArchive = page.getByRole('dialog').filter({ hasText: '实验数据库' })
+    await mouseArchive.locator('.ant-select').first().click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+      .filter({ hasText: item.code })
+      .click()
+    const row = page.getByRole('row').filter({ hasText: item.name })
+    await row.getByRole('button', { name: '追踪分析' }).click()
+    await expect(page.getByText('实验数据处理 · 本机运行 · 数据不上传')).toBeVisible()
+    await expect(page.getByText(item.code, { exact: true }).first()).toBeVisible()
+
+    await page.getByPlaceholder('输入视频文件或文件夹路径').fill(videoPath)
+    await page.getByRole('button', { name: '读取路径' }).click()
+    await expect(page.getByRole('cell', { name: path.basename(videoPath), exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '确认并进入标定' }).click()
+
+    await expect(page.getByText(/装置标定/).first()).toBeVisible()
+    const calibrationEditor = page.getByLabel('装置区域标定编辑器')
+    await expect(calibrationEditor).toBeVisible()
+    await page.getByRole('button', { name: '下一步：设置标尺' }).click()
+    const calibrationBox = await page.locator('rect[aria-label="比例标尺绘制层"]').boundingBox()
+    if (!calibrationBox) throw new Error('Calibration editor is not visible')
+    await page.mouse.move(
+      calibrationBox.x + calibrationBox.width * 0.3,
+      calibrationBox.y + calibrationBox.height * 0.5,
+    )
+    await page.mouse.down()
+    await page.mouse.move(
+      calibrationBox.x + calibrationBox.width * 0.7,
+      calibrationBox.y + calibrationBox.height * 0.5,
+      { steps: 8 },
+    )
+    await page.mouse.up()
+    await page.getByRole('button', { name: '保存标定并继续' }).click()
+
+    await expect(page.getByText('运行推荐分析方案')).toBeVisible()
+    await page.getByText('导入外部追踪结果', { exact: true }).click()
+    const csvInputs = page.locator('input[type="file"][accept*=".csv"]')
+    const expectedInputs = item.code === '3CT' ? 3 : 1
+    await expect(csvInputs).toHaveCount(expectedInputs)
+    for (let index = 0; index < expectedInputs; index += 1) {
+      await csvInputs.nth(index).setInputFiles(trackingCsv)
+    }
+    await page.getByRole('button', { name: '使用追踪结果开始分析' }).click()
+
+    await expect(page.getByText('轨迹预览与质量检查')).toBeVisible()
+    const trajectoryImage = page.getByAltText(/快速视频预览/)
+    await expect.poll(() => trajectoryImage.evaluate(
+      node => (node as HTMLImageElement).naturalWidth,
+    )).toBeGreaterThan(0)
+    if (item.code === '3CT') {
+      await expect(page.getByText('轨迹检查与校正')).toBeVisible()
+      await page.getByRole('button', { name: '放置重追踪锚点' }).click()
+      const correctionStage = page.locator('.trajectory-review-stage')
+      await correctionStage.click({ position: { x: 320, y: 200 } })
+      await expect(page.getByText(/锚点 \d{2}:\d{2}/)).toBeVisible()
+      await page.getByRole('button', { name: '从锚点局部重追踪' }).click()
+      await expect(page.getByText('局部重追踪完成，并生成新的分析版本')).toBeVisible()
+      await expect(page.getByText('轨迹检查与校正')).toBeVisible()
+    }
+    await page.getByRole('button', { name: '查看分析结果' }).click()
+    const resultHeading = page.getByText(item.result)
+    await expect(resultHeading).toBeVisible()
+    await expect(page.getByText(/运行时间 \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/).first()).toBeVisible()
+    await expect(page.getByText(/v\d+ · 最新/).first()).toBeVisible()
+    await expect(page.getByText('当前分析版本')).toBeVisible()
+    await expect.poll(() => page.getByAltText('最终分析轨迹图').evaluate(
+      node => (node as HTMLImageElement).naturalWidth,
+    )).toBeGreaterThan(0)
+    await expect.poll(() => page.getByAltText('活动位置热度图').evaluate(
+      node => (node as HTMLImageElement).naturalWidth,
+    )).toBeGreaterThan(0)
+    if (item.code === '3CT') {
+      await expect(page.getByText('社交侧与指标重新计算')).toBeVisible()
+      await page.getByText('右侧为社交侧', { exact: true }).click()
+      await page.getByRole('button', { name: '复用轨迹并生成新结果版本' }).click()
+      await expect(page.getByText(/v2 · 最新/).first()).toBeVisible()
+      await expect(page.getByText('右侧', { exact: true }).first()).toBeVisible()
+    }
+    await page.goBack()
+    await expect(page.getByRole('heading', { name: '小鼠管理' })).toBeVisible()
+  }
+})

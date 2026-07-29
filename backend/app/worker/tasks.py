@@ -1,0 +1,50 @@
+"""Celery 异步任务 — 视频处理 + 分析"""
+import os
+import glob
+import pandas as pd
+from celery.utils.log import get_task_logger
+
+from backend.app.worker.celery_app import app
+from backend.app.pipeline.splitter import split_one_video
+from backend.app.pipeline.tracker import track_one_mouse
+from backend.app.analysis import ANALYZER_REGISTRY
+
+logger = get_task_logger(__name__)
+
+
+@app.task(bind=True, name="pipeline.split")
+def split_video(self, experiment_id: int, raw_video_path: str, output_dir: str):
+    """分割原始视频 → 象限子视频"""
+    logger.info(f"Split start: exp={experiment_id}, video={raw_video_path}")
+    mouse_ids, output_paths, skip_info = split_one_video(raw_video_path, output_dir)
+    return {
+        "experiment_id": experiment_id,
+        "mouse_ids": mouse_ids,
+        "output_paths": output_paths,
+        "skip_info": skip_info,
+    }
+
+
+@app.task(bind=True, name="pipeline.track")
+def track_mouse(self, experiment_id: int, video_path: str, bg_dir: str, csv_dir: str, mask_path: str | None = None):
+    """追踪单只小鼠"""
+    logger.info(f"Track start: exp={experiment_id}, video={video_path}")
+    name, ok = track_one_mouse(video_path, bg_dir, csv_dir, mask_path)
+    return {"experiment_id": experiment_id, "mouse_id": name, "ok": ok}
+
+
+@app.task(bind=True, name="pipeline.analyze")
+def analyze_mouse(self, experiment_id: int, csv_path: str, paradigm: str, params: dict):
+    """分析单只小鼠数据"""
+    logger.info(f"Analyze start: exp={experiment_id}, paradigm={paradigm}")
+    df = pd.read_csv(csv_path)
+    if paradigm not in ANALYZER_REGISTRY:
+        return {"experiment_id": experiment_id, "error": f"未知范式: {paradigm}"}
+    analyzer = ANALYZER_REGISTRY[paradigm]()
+    result = analyzer.analyze(df, params)
+    return {
+        "experiment_id": experiment_id,
+        "mouse_id": result.mouse_id,
+        "indicators": result.indicators,
+        "errors": result.errors,
+    }

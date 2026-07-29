@@ -1,0 +1,445 @@
+"""批量分析持久化队列、计算能力与本地调度接口。"""
+import asyncio
+from datetime import datetime, timezone
+from typing import Any
+
+import cv2
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from backend.app.api.deps import get_current_user
+from backend.app.models.base import async_session, get_db
+from backend.app.models.experiment import Experiment, ExperimentMouse
+from backend.app.models.analysis_batch import AnalysisBatch, AnalysisJob
+from backend.app.models.mouse import Mouse
+from backend.app.models.user import User
+from backend.app.schemas.analysis_batch import AnalysisBatchCreate, AnalysisJobUpdate
+from backend.app.config import get_settings
+from backend.app.api.v1.workflows import (
+    _automatic_tracking_sources, _persist_available_analysis,
+    _resolve_experiment_mouse, _service,
+)
+from backend.app.services.observation_service import ObservationService
+from backend.app.pipeline.gpu_ops import torch_cuda_status
+
+_RUNNING_BATCHES: dict[int, asyncio.Task] = {}
+
+router = APIRouter()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _job_payload(job: AnalysisJob) -> dict[str, Any]:
+    return {
+        "id": job.id,
+        "batch_id": job.batch_id,
+        "experiment_record_id": job.experiment_record_id,
+        "experiment_id": job.experiment_id,
+        "mouse_id": job.mouse_id,
+        "paradigm": job.paradigm,
+        "status": job.status,
+        "progress": job.progress,
+        "current_stage": job.current_stage,
+        "requested_backend": job.requested_backend,
+        "actual_backend": job.actual_backend,
+        "device_info": job.device_info or {},
+        "fallback_reason": job.fallback_reason,
+        "analysis_id": job.analysis_id,
+        "error_code": job.error_code,
+        "error_message": job.error_message,
+        "attempt": job.attempt,
+    }
+
+
+def _batch_payload(batch: AnalysisBatch) -> dict[str, Any]:
+    return {
+        "id": batch.id,
+        "project_id": batch.project_id,
+        "name": batch.name,
+        "status": batch.status,
+        "requested_backend": batch.requested_backend,
+        "resource_profile": batch.resource_profile,
+        "settings_snapshot": batch.settings_snapshot or {},
+        "created_at": batch.created_at,
+        "started_at": batch.started_at,
+        "completed_at": batch.completed_at,
+        "jobs": [_job_payload(job) for job in batch.jobs],
+    }
+
+
+async def _run_job(db: AsyncSession, job: AnalysisJob) -> None:
+    cuda_available, _ = torch_cuda_status()
+    if (
+        job.requested_backend == "cuda_opencv"
+        and (not cuda_available or not get_settings().gpu_worker_enabled)
+    ):
+        raise RuntimeError(
+            "已要求 cuda_opencv，但当前部署未启用可用 GPU Worker；"
+            "请安装 CUDA-enabled 运行时或改用 auto/cpu_opencv"
+        )
+    record = await db.get(
+        ExperimentMouse,
+        job.experiment_record_id,
+        options=[
+            selectinload(ExperimentMouse.experiment),
+        ],
+    )
+    mouse = await db.get(Mouse, job.mouse_id)
+    if record is None or record.experiment is None or mouse is None:
+        raise ValueError("实验记录、实验或小鼠不存在")
+    experiment = record.experiment
+    observations = ObservationService(db)
+    readiness = await observations.readiness(experiment, mouse.id)
+    if not readiness["ready"]:
+        raise ValueError("实验输入尚未准备完成")
+    requested_backend = (
+        "cuda_opencv"
+        if job.requested_backend == "cuda_opencv"
+        else "cpu_opencv"
+    )
+    tracking_csv_path, tracking_csv_paths, params, tracking_params = (
+        await _automatic_tracking_sources(
+            db, experiment, readiness, {"compute_backend": requested_backend}
+        )
+    )
+    experiment.status = "running"
+    await db.commit()
+    result = await asyncio.to_thread(
+        _service().analyze,
+        experiment.id,
+        experiment.project_id,
+        experiment.paradigm,
+        mouse.mouse_id,
+        mouse.id,
+        tracking_data=None,
+        tracking_csv_path=tracking_csv_path,
+        tracking_csv_paths=tracking_csv_paths,
+        video_id=None,
+        params=params,
+        observation_unit_ids=observations.analysis_unit_ids(readiness),
+        tracking_parameters=tracking_params,
+    )
+    if result.get("errors"):
+        raise ValueError(str(result["errors"]))
+    manifest = _service().load_manifest(
+        experiment.id, experiment.project_id, experiment.paradigm
+    )
+    await _persist_available_analysis(db, experiment, result)
+    experiment.status = manifest["state"]
+    await db.commit()
+    job.analysis_id = result.get("id")
+
+
+async def _run_batch(batch_id: int) -> None:
+    async with async_session() as db:
+        batch = (await db.execute(
+            select(AnalysisBatch).options(selectinload(AnalysisBatch.jobs)).where(
+                AnalysisBatch.id == batch_id
+            )
+        )).scalar_one_or_none()
+        if batch is None or batch.status == "canceled":
+            return
+        batch.status = "running"
+        batch.started_at = batch.started_at or _now()
+        await db.commit()
+        for job in batch.jobs:
+            if job.status not in {"queued", "failed"}:
+                continue
+            job.status = "tracking"
+            job.current_stage = "tracking"
+            job.progress = 10
+            job.attempt += 1
+            await db.commit()
+            try:
+                await _run_job(db, job)
+                job.status = "completed"
+                job.current_stage = "completed"
+                job.progress = 100
+                gpu_used = job.requested_backend == "cuda_opencv"
+                job.actual_backend = "cuda_cupy" if gpu_used else "cpu_opencv"
+                _, device_info = torch_cuda_status()
+                job.device_info = {
+                    "mode": "local-scheduler",
+                    **(device_info if gpu_used else {}),
+                }
+            except Exception as error:
+                job_id = job.id
+                await db.rollback()
+                job = await db.get(AnalysisJob, job_id)
+                job.status = "failed"
+                job.current_stage = "failed"
+                job.progress = 100
+                job.actual_backend = "cpu_opencv"
+                job.device_info = {"mode": "local-scheduler"}
+                job.error_message = str(error)
+            await db.commit()
+        batch = (await db.execute(
+            select(AnalysisBatch).options(selectinload(AnalysisBatch.jobs)).where(
+                AnalysisBatch.id == batch_id
+            )
+        )).scalar_one_or_none()
+        if batch is not None:
+            statuses = {item.status for item in batch.jobs}
+            batch.status = "completed"
+            batch.completed_at = _now()
+            await db.commit()
+    _RUNNING_BATCHES.pop(batch_id, None)
+
+
+def _start_batch(batch_id: int) -> None:
+    task = _RUNNING_BATCHES.get(batch_id)
+    if task is None or task.done():
+        _RUNNING_BATCHES[batch_id] = asyncio.create_task(_run_batch(batch_id))
+
+
+@router.get("/capabilities", summary="检测本机 CPU/GPU 计算能力")
+async def capabilities(user: User = Depends(get_current_user)):
+    opencv_cuda_count = 0
+    cuda_error = None
+    try:
+        opencv_cuda_count = int(cv2.cuda.getCudaEnabledDeviceCount())
+    except Exception as error:
+        cuda_error = str(error)
+    torch_available, torch_info = torch_cuda_status()
+    gpu_enabled = get_settings().gpu_worker_enabled and torch_available
+    return {
+        "schema_version": "behaviorapp.compute-capabilities/1.0",
+        "opencv_version": cv2.__version__,
+        "cuda_available": gpu_enabled,
+        "cuda_device_count": int(torch_info.get("device_count") or 0),
+        "opencv_cuda_device_count": opencv_cuda_count,
+        "torch_cuda": torch_info,
+        "cuda_error": cuda_error,
+        "supported_backends": ["auto", "cpu_opencv"] + (["cuda_opencv"] if gpu_enabled else []),
+        "recommended_backend": "cuda_opencv" if gpu_enabled else "cpu_opencv",
+        "configured_backend": get_settings().compute_backend,
+        "gpu_worker_enabled": get_settings().gpu_worker_enabled,
+        "gpu_execution": "enabled" if gpu_enabled else "capability_only",
+    }
+
+
+@router.post("", status_code=201, summary="创建持久化批量分析计划")
+async def create_batch(
+    request: AnalysisBatchCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    records = list((await db.execute(
+        select(ExperimentMouse).options(
+            selectinload(ExperimentMouse.experiment),
+        ).where(
+            ExperimentMouse.id.in_(request.record_ids)
+        )
+    )).scalars().all())
+    if len(records) != len(set(request.record_ids)):
+        raise HTTPException(status_code=422, detail="部分实验记录不存在")
+    project_ids = {record.experiment.project_id for record in records if record.experiment is not None}
+    if project_ids and project_ids != {request.project_id}:
+        raise HTTPException(status_code=422, detail="实验记录不属于所选项目")
+    batch = AnalysisBatch(
+        project_id=request.project_id,
+        name=request.name,
+        status="queued",
+        requested_backend=request.requested_backend,
+        resource_profile=request.resource_profile,
+        settings_snapshot=request.settings_snapshot,
+    )
+    db.add(batch)
+    await db.flush()
+    db.add_all(AnalysisJob(
+            batch_id=batch.id,
+            experiment_record_id=record.id,
+            experiment_id=record.experiment_id,
+            mouse_id=record.mouse_id,
+            paradigm=record.experiment.paradigm if record.experiment is not None else "",
+            requested_backend=request.requested_backend,
+        ) for record in records)
+    await db.flush()
+    batch = (await db.execute(
+        select(AnalysisBatch).options(selectinload(AnalysisBatch.jobs)).where(
+            AnalysisBatch.id == batch.id
+        )
+    )).scalar_one()
+    return _batch_payload(batch)
+
+
+@router.get("/{batch_id}", summary="读取批量分析计划及任务")
+async def get_batch(
+    batch_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    batch = await db.get(AnalysisBatch, batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="批量分析计划不存在")
+    return _batch_payload(batch)
+
+
+@router.post("/{batch_id}/start", summary="启动本地批量分析调度")
+async def start_batch(
+    batch_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    batch = await db.get(AnalysisBatch, batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="批量分析计划不存在")
+    if batch.status == "canceled":
+        raise HTTPException(status_code=409, detail="批量分析计划已取消")
+    _start_batch(batch_id)
+    batch.status = "queued"
+    await db.flush()
+    return _batch_payload(batch)
+
+
+@router.patch("/{batch_id}/jobs/{job_id}", summary="更新批量任务状态")
+async def update_job(
+    batch_id: int,
+    job_id: int,
+    request: AnalysisJobUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    job = await db.get(AnalysisJob, job_id)
+    if job is None or job.batch_id != batch_id:
+        raise HTTPException(status_code=404, detail="批量任务不存在")
+    job.status = request.status
+    job.progress = request.progress
+    job.current_stage = request.current_stage
+    job.actual_backend = request.actual_backend
+    job.device_info = request.device_info
+    job.fallback_reason = request.fallback_reason
+    job.analysis_id = request.analysis_id
+    job.error_code = request.error_code
+    job.error_message = request.error_message
+    if request.status in {"running", "tracking", "analyzing"}:
+        job.attempt = max(1, job.attempt)
+    batch = await db.get(AnalysisBatch, batch_id)
+    if batch is not None:
+        statuses = {item.status for item in batch.jobs}
+        if statuses and statuses <= {"completed", "accepted", "rejected", "review_pending", "failed", "canceled"}:
+            batch.status = "completed"
+            batch.completed_at = _now()
+        elif request.status in {"running", "tracking", "analyzing"}:
+            batch.status = "running"
+            batch.started_at = batch.started_at or _now()
+    await db.flush()
+    return _job_payload(job)
+
+
+@router.post("/{batch_id}/cancel", summary="取消未完成的批量分析计划")
+async def cancel_batch(
+    batch_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    batch = await db.get(AnalysisBatch, batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="批量分析计划不存在")
+    for job in batch.jobs:
+        if job.status in {"queued", "running", "tracking", "analyzing"}:
+            job.status = "canceled"
+            job.current_stage = "canceled"
+    batch.status = "canceled"
+    batch.completed_at = _now()
+    await db.flush()
+    return _batch_payload(batch)
+
+
+@router.post("/{batch_id}/retry-failed", summary="重新排队失败的批量任务")
+async def retry_failed(
+    batch_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    batch = (await db.execute(
+        select(AnalysisBatch).options(selectinload(AnalysisBatch.jobs)).where(
+            AnalysisBatch.id == batch_id
+        )
+    )).scalar_one_or_none()
+    if batch is None:
+        raise HTTPException(status_code=404, detail="批量分析计划不存在")
+    failed = [job for job in batch.jobs if job.status == "failed"]
+    if not failed:
+        raise HTTPException(status_code=409, detail="当前没有可重试的失败任务")
+    for job in failed:
+        job.status = "queued"
+        job.progress = 0
+        job.current_stage = "queued"
+        job.error_message = None
+    batch.status = "queued"
+    batch.completed_at = None
+    await db.flush()
+    _start_batch(batch.id)
+    return _batch_payload(batch)
+
+
+async def recover_batches() -> None:
+    """恢复运行任务，并升级旧版等待复核的成功任务。"""
+    async with async_session() as db:
+        legacy_batches = list((await db.execute(
+            select(AnalysisBatch).options(selectinload(AnalysisBatch.jobs)).where(
+                AnalysisBatch.status.in_(["review_pending", "completed"])
+            )
+        )).scalars().all())
+        for batch in legacy_batches:
+            for job in batch.jobs:
+                if job.status not in {"review_pending", "accepted"}:
+                    continue
+                experiment = await db.get(Experiment, job.experiment_id)
+                if experiment is None:
+                    continue
+                if experiment.paradigm == "BARNES":
+                    from backend.app.api.v1.barnes import (
+                        _persist_available_barnes_analysis,
+                    )
+                    from backend.app.services.barnes_service import BarnesService
+                    from backend.app.storage.local import LocalFileStore
+
+                    service = BarnesService(
+                        LocalFileStore(get_settings().file_storage_root)
+                    )
+                    manifest = service.enable_nonblocking_results(
+                        experiment.id, experiment.project_id
+                    )
+                    persist = _persist_available_barnes_analysis
+                else:
+                    service = _service()
+                    manifest = service.enable_nonblocking_results(
+                        experiment.id, experiment.project_id, experiment.paradigm
+                    )
+                    persist = _persist_available_analysis
+                analysis = next((
+                    item for item in manifest.get("analyses", [])
+                    if str(item.get("id")) == str(job.analysis_id)
+                ), None)
+                if analysis is None:
+                    analysis = next((
+                        item for item in reversed(manifest.get("analyses", []))
+                        if int(item.get("mouse_id") or 0) == int(job.mouse_id)
+                        and item.get("review_status") in {"available", "accepted"}
+                    ), None)
+                if analysis is not None:
+                    await persist(db, experiment, analysis)
+                job.status = "completed"
+                job.current_stage = "completed"
+                job.progress = 100
+                experiment.status = "completed"
+            batch.status = "completed"
+            batch.completed_at = batch.completed_at or _now()
+        if legacy_batches:
+            await db.commit()
+
+        batches = list((await db.execute(
+            select(AnalysisBatch).where(
+                AnalysisBatch.status.in_(["queued", "running"])
+            )
+        )).scalars().all())
+        for batch in batches:
+            batch.status = "queued"
+            await db.commit()
+            _start_batch(batch.id)

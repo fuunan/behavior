@@ -1,0 +1,52 @@
+# AI 风格提取 Prompt 模板
+# 使用方法：将此文本 + 你的参考图片 一起发给 AI（Claude/GPT-4V/Gemini）
+
+---
+
+Analyze this scientific chart image. Output ONLY valid JSON (no markdown, no explanation) following this exact schema:
+
+```json
+{
+  "name": "My Style",
+  "version": "1.0",
+  "description": "Describe the style in 1-2 sentences",
+  "data_palette": ["#hex1", "#hex2", "#hex3", "#hex4", "#hex5", "#hex6", "#hex7", "#hex8"],
+  "text": {
+    "family": "sans-serif|serif|monospace",
+    "size": 10-14,
+    "title_size": 12-16,
+    "label_size": 11-14,
+    "color": "#hex"
+  },
+  "axes": {
+    "facecolor": "#hex",
+    "edgecolor": "#hex",
+    "spine_width": 0.5-2.0,
+    "grid_visible": true|false,
+    "grid_color": "#hex"
+  },
+  "figure": {
+    "facecolor": "#hex",
+    "dpi": 300
+  },
+  "lines": {"width": 1.0-3.0},
+  "markers": {
+    "size": 4-10,
+    "edge_width": 0.5-1.5,
+    "edge_color": "#hex"
+  },
+  "legend": {
+    "frame": true|false,
+    "frame_color": "#hex",
+    "font_size": 8-10,
+    "position": "upper right|upper left|lower right|lower left|best"
+  }
+}
+```
+
+Rules:
+- Extract exact hex colors from the image (use color picker precision)
+- If font is serif (Times-like), use "serif"; if sans-serif (Arial-like), use "sans-serif"
+- If unsure about a value, use the most reasonable default
+- Include 6-8 colors in data_palette extracted from the chart's color scheme
+- Be precise with spine_width, line_width — measure relative to the image scale

@@ -1,0 +1,97 @@
+services:
+  # ==================== 数据库 ====================
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: behavapp
+      POSTGRES_USER: behavapp
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-behavapp_prod}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U behavapp"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - behavapp_net
+
+  # ==================== 缓存/队列 ====================
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - behavapp_net
+
+  # ==================== API Server ====================
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/server/Dockerfile.api
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://behavapp:${DB_PASSWORD:-behavapp_prod}@postgres:5432/behavapp
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      DEBUG: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - files_data:/data/files
+    networks:
+      - behavapp_net
+
+  # ==================== Worker ====================
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/server/Dockerfile.worker
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://behavapp:${DB_PASSWORD:-behavapp_prod}@postgres:5432/behavapp
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - files_data:/data/files
+    networks:
+      - behavapp_net
+
+  # ==================== Nginx 反向代理 ====================
+  nginx:
+    image: nginx:1.25-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../../web/dist:/usr/share/nginx/html:ro
+    depends_on:
+      - api
+    networks:
+      - behavapp_net
+
+volumes:
+  postgres_data:
+  redis_data:
+  files_data:
+
+networks:
+  behavapp_net:
+    driver: bridge

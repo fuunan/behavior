@@ -1,0 +1,36 @@
+{
+  "name": "简约学术风",
+  "version": "1.0",
+  "description": "极简黑白灰配色，适合论文正文图表",
+  "data_palette": [
+    "#333333", "#666666", "#999999", "#AAAAAA",
+    "#555555", "#777777", "#888888", "#444444"
+  ],
+  "text": {
+    "family": "Arial", "size": 9,
+    "title_size": 11, "label_size": 10
+  },
+  "axes": {
+    "facecolor": "#FFFFFF", "edgecolor": "#000000",
+    "spine_width": 1.0, "spine_top": false, "spine_right": false,
+    "tick_direction": "in", "tick_length": 4.0
+  },
+  "grid": {
+    "y_visible": false, "color": "#DDDDDD",
+    "linestyle": "--", "alpha": 0.3, "x_visible": false
+  },
+  "figure": {
+    "facecolor": "#FFFFFF", "width": 5.0, "height": 4.0, "dpi": 300
+  },
+  "lines": {"width": 1.5},
+  "individual": {"alpha": 0.3, "line_width": 0.8},
+  "markers": {
+    "style": "o", "size": 6,
+    "edge_width": 0.5, "edge_color": "#FFFFFF"
+  },
+  "legend": {
+    "visible": true, "frame": false,
+    "position": "upper right", "font_size": 8
+  },
+  "error_bar": {"cap_size": 4.0, "line_width": 1.2}
+}

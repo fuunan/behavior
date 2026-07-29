@@ -1,0 +1,36 @@
+{
+  "name": "深色科技风",
+  "version": "1.0",
+  "description": "深色背景配霓虹色系，适合学术演讲/海报",
+  "data_palette": [
+    "#E94560", "#0F3460", "#533483", "#E6B800",
+    "#00D2FF", "#FF6B6B", "#48DBFB", "#FF9FF3"
+  ],
+  "text": {
+    "family": "sans-serif", "size": 12,
+    "title_size": 16, "label_size": 14
+  },
+  "axes": {
+    "facecolor": "#16213E", "edgecolor": "#E94560",
+    "spine_width": 1.5, "spine_top": false, "spine_right": false,
+    "tick_direction": "in", "tick_length": 5.0
+  },
+  "grid": {
+    "y_visible": true, "color": "#0F3460",
+    "linestyle": "--", "alpha": 0.4, "x_visible": false
+  },
+  "figure": {
+    "facecolor": "#1A1A2E", "width": 8.0, "height": 6.0, "dpi": 150
+  },
+  "lines": {"width": 2.5},
+  "individual": {"alpha": 0.25, "line_width": 1.0},
+  "markers": {
+    "style": "o", "size": 8,
+    "edge_width": 1.0, "edge_color": "#FFFFFF"
+  },
+  "legend": {
+    "visible": true, "frame": true,
+    "position": "upper right", "font_size": 10
+  },
+  "error_bar": {"cap_size": 5.0, "line_width": 2.0}
+}

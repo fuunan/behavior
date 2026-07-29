@@ -1,0 +1,36 @@
+{
+  "name": "Nature 风格",
+  "version": "1.0",
+  "description": "仿 Nature 期刊图表风格：简洁白底、无网格、Times 字体",
+  "data_palette": [
+    "#D55E00", "#0072B2", "#009E73", "#CC79A7",
+    "#F0E442", "#56B4E9", "#E69F00", "#000000"
+  ],
+  "text": {
+    "family": "serif", "size": 10,
+    "title_size": 12, "label_size": 11
+  },
+  "axes": {
+    "facecolor": "#FFFFFF", "edgecolor": "#333333",
+    "spine_width": 1.2, "spine_top": false, "spine_right": false,
+    "tick_direction": "in", "tick_length": 4.0
+  },
+  "grid": {
+    "y_visible": false, "color": "#DDDDDD",
+    "linestyle": "--", "alpha": 0.3, "x_visible": false
+  },
+  "figure": {
+    "facecolor": "#FFFFFF", "width": 6.0, "height": 4.5, "dpi": 300
+  },
+  "lines": {"width": 1.5},
+  "individual": {"alpha": 0.3, "line_width": 0.8},
+  "markers": {
+    "style": "o", "size": 5,
+    "edge_width": 0.5, "edge_color": "#333333"
+  },
+  "legend": {
+    "visible": true, "frame": false,
+    "position": "upper right", "font_size": 9
+  },
+  "error_bar": {"cap_size": 3.0, "line_width": 1.0}
+}

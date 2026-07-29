@@ -1,0 +1,659 @@
+import { useEffect, useMemo, useState, type ComponentType, type Key } from 'react'
+import { useNavigate } from 'react-router-dom'
+import {
+  Alert, Button, Card, Col, Empty, InputNumber, Progress, Row, Select, Space,
+  Statistic, Switch, Table, Tag, Typography, message,
+} from 'antd'
+import {
+  CheckCircleOutlined, DownloadOutlined, ExperimentOutlined, PlayCircleOutlined,
+  ReloadOutlined, SaveOutlined, SettingOutlined, WarningOutlined,
+} from '@ant-design/icons'
+import { listProjects, type Project } from '../api/projects'
+import { listProjectExperimentRecords } from '../api/experiments'
+import type { MouseExperimentRecord } from '../api/mice'
+import {
+  analyzeWorkflow, applyBatchWorkflowConfiguration, getExperimentReadiness, getWorkflow,
+} from '../api/workflows'
+import { downloadResults } from '../api/pipelines'
+import {
+  createAnalysisBatch, getComputeCapabilities, updateAnalysisJob,
+} from '../api/analysisBatches'
+
+const GridCol = Col as ComponentType<any>
+const { Title, Paragraph, Text } = Typography
+
+type PreflightStatus =
+  | 'checking'
+  | 'ready'
+  | 'missing_inputs'
+  | 'missing_calibration'
+  | 'already_accepted'
+  | 'review_pending'
+  | 'completed'
+  | 'running'
+  | 'failed'
+
+interface BatchRecord extends MouseExperimentRecord {
+  preflight: PreflightStatus
+  detail: string
+  progress: number
+  analysisId?: string
+}
+
+interface BatchSubject {
+  mouse_db_id: number
+  mouse_id: string
+  records: BatchRecord[]
+  readyRecords: BatchRecord[]
+  configurableRecords: BatchRecord[]
+}
+
+const STATUS_META: Record<PreflightStatus, { label: string; color: string }> = {
+  checking: { label: '检查中', color: 'processing' },
+  ready: { label: '可运行', color: 'green' },
+  missing_inputs: { label: '缺少输入', color: 'orange' },
+  missing_calibration: { label: '缺少标定', color: 'orange' },
+  already_accepted: { label: '已有正式结果', color: 'default' },
+  review_pending: { label: '等待人工复核', color: 'blue' },
+  completed: { label: '分析完成', color: 'green' },
+  running: { label: '正在分析', color: 'processing' },
+  failed: { label: '失败', color: 'red' },
+}
+
+export default function BatchAnalysisPage() {
+  const navigate = useNavigate()
+  const [projects, setProjects] = useState<Project[]>([])
+  const [projectId, setProjectId] = useState<number>()
+  const [rows, setRows] = useState<BatchRecord[]>([])
+  const [paradigm, setParadigm] = useState<string>()
+  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [includeAccepted, setIncludeAccepted] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [running, setRunning] = useState(false)
+  const [capabilities, setCapabilities] = useState<{
+    cuda_available: boolean
+    recommended_backend: 'auto' | 'cpu_opencv' | 'cuda_opencv'
+  }>()
+  const [workflowMap, setWorkflowMap] = useState<Record<number, any>>({})
+  const [sourceRecordId, setSourceRecordId] = useState<number>()
+  const [planParadigm, setPlanParadigm] = useState('')
+  const [configurationAppliedAt, setConfigurationAppliedAt] = useState('')
+  const [applyingConfiguration, setApplyingConfiguration] = useState(false)
+  const [trackingPlan, setTrackingPlan] = useState<Record<string, number | string>>({})
+
+  useEffect(() => {
+    listProjects().then(setProjects).catch(() => message.error('无法加载项目'))
+    getComputeCapabilities().then(setCapabilities).catch(() => undefined)
+  }, [])
+
+  const preflight = async (targetProjectId = projectId) => {
+    if (!targetProjectId) return
+    setLoading(true)
+    try {
+      const records = await listProjectExperimentRecords(targetProjectId)
+      const workflowEntries = await Promise.all(
+        Array.from(new Set(records.map(item => item.experiment_id))).map(async id => (
+          [id, await getWorkflow(id)] as const
+        )),
+      )
+      const workflowMap = new Map(workflowEntries)
+      setWorkflowMap(Object.fromEntries(workflowEntries))
+      const checked = await Promise.all(records.map(async record => {
+        const workflow = workflowMap.get(record.experiment_id) || {}
+        if (record.status === 'running') {
+          return { ...record, preflight: 'running', detail: '该实验记录正在其他任务中运行', progress: 0 }
+        }
+        if (
+          (record.status === 'review_pending' || workflow.state === 'review_pending')
+          && !includeAccepted
+        ) {
+          return { ...record, preflight: 'completed', detail: '已有分析结果，可查看轨迹预览', progress: 100 }
+        }
+        if (record.has_result && !includeAccepted) {
+          return { ...record, preflight: 'already_accepted', detail: '默认跳过；开启重新分析后可再次运行', progress: 100 }
+        }
+        const readiness = await getExperimentReadiness(
+          record.experiment_id, record.mouse_db_id,
+        )
+        if (!readiness.ready) {
+          const missing = readiness.missing_slots.map(item => item.label).join('、')
+          return {
+            ...record,
+            preflight: 'missing_inputs',
+            detail: missing ? `缺少：${missing}` : '输入槽位存在冲突',
+            progress: 0,
+          }
+        }
+        const calibrations = workflow.calibrations || {}
+        const hasCalibration = Boolean(
+          calibrations.experiment
+          || calibrations[record.mouse_id]
+          || Object.keys(calibrations).length,
+        )
+        if (!hasCalibration) {
+          return {
+            ...record,
+            preflight: 'missing_calibration',
+            detail: '请先完成装置区域和比例标尺设置',
+            progress: 0,
+          }
+        }
+        return {
+          ...record,
+          preflight: 'ready',
+          detail: includeAccepted && record.has_result ? '将创建新的分析版本' : '输入和标定完整',
+          progress: 0,
+        }
+      })) as BatchRecord[]
+      setRows(checked)
+      const nextParadigm = paradigm || checked[0]?.paradigm
+      setParadigm(nextParadigm)
+      setSelectedIds(Array.from(new Set(
+        checked.filter(item => item.paradigm === nextParadigm && item.preflight === 'ready')
+          .map(item => item.mouse_db_id),
+      )))
+    } catch (error: any) {
+      message.error(error?.response?.data?.detail?.message || error?.response?.data?.detail || '批量预检失败')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (projectId) preflight(projectId)
+  }, [projectId, includeAccepted])
+
+  const selectedRows = useMemo(
+    () => rows.filter(item => (
+      item.paradigm === paradigm
+      && selectedIds.includes(item.mouse_db_id)
+      && item.preflight === 'ready'
+    )),
+    [rows, selectedIds, paradigm],
+  )
+  const selectedScopeRows = useMemo(
+    () => rows.filter(item => (
+      item.paradigm === paradigm
+      && selectedIds.includes(item.mouse_db_id)
+      && ['ready', 'missing_calibration'].includes(item.preflight)
+    )),
+    [rows, selectedIds, paradigm],
+  )
+  const visibleRows = useMemo(
+    () => rows.filter(item => !paradigm || item.paradigm === paradigm),
+    [rows, paradigm],
+  )
+  const subjects = useMemo(() => {
+    const grouped = new Map<number, BatchSubject>()
+    visibleRows.forEach(record => {
+      const target = grouped.get(record.mouse_db_id) || {
+        mouse_db_id: record.mouse_db_id,
+        mouse_id: record.mouse_id,
+        records: [],
+        readyRecords: [],
+        configurableRecords: [],
+      }
+      target.records.push(record)
+      if (record.preflight === 'ready') target.readyRecords.push(record)
+      if (['ready', 'missing_calibration'].includes(record.preflight)) {
+        target.configurableRecords.push(record)
+      }
+      grouped.set(record.mouse_db_id, target)
+    })
+    return Array.from(grouped.values())
+  }, [visibleRows])
+
+  useEffect(() => {
+    if (!paradigm) return
+    setSelectedIds(Array.from(new Set(
+      rows.filter(item => (
+        item.paradigm === paradigm
+        && ['ready', 'missing_calibration'].includes(item.preflight)
+      ))
+        .map(item => item.mouse_db_id),
+    )))
+    const paradigmRows = rows.filter(item => item.paradigm === paradigm)
+    const calibrated = paradigmRows.find(item => {
+      const calibrations = workflowMap[item.experiment_id]?.calibrations || {}
+      return Boolean(calibrations.experiment || Object.keys(calibrations).length)
+    })
+    setSourceRecordId(calibrated?.id || paradigmRows[0]?.id)
+    if (planParadigm !== paradigm) {
+      const definition = workflowMap[paradigmRows[0]?.experiment_id]?.definition
+      setTrackingPlan({ ...(definition?.tracking_defaults || {}) })
+      setPlanParadigm(paradigm)
+      setConfigurationAppliedAt('')
+    }
+  }, [paradigm, rows, workflowMap, planParadigm])
+
+  const readyCount = visibleRows.filter(item => item.preflight === 'ready').length
+  const blockedCount = visibleRows.filter(item => (
+    item.preflight === 'missing_inputs' || item.preflight === 'missing_calibration'
+  )).length
+  const skippedCount = visibleRows.length - readyCount - blockedCount
+  const finishedCount = visibleRows.filter(item => item.preflight === 'completed').length
+
+  const applyConfiguration = async () => {
+    if (!sourceRecordId || !selectedScopeRows.length) {
+      message.warning('请选择代表记录和需要应用配置的小鼠')
+      return
+    }
+    const source = rows.find(item => item.id === sourceRecordId)
+    if (!source) return
+    setApplyingConfiguration(true)
+    try {
+      const result = await applyBatchWorkflowConfiguration({
+        source_experiment_id: source.experiment_id,
+        target_record_ids: selectedScopeRows.map(item => item.id),
+        apply_calibration: paradigm !== 'BARNES',
+        tracking_params: trackingPlan,
+        analysis_params: {},
+      })
+      setConfigurationAppliedAt(result.applied_at)
+      message.success(
+        `已将代表记录配置应用到 ${result.target_record_count} 条记录`,
+      )
+      await preflight()
+    } catch (error: any) {
+      message.error(error?.response?.data?.detail || '批量应用配置失败')
+    } finally {
+      setApplyingConfiguration(false)
+    }
+  }
+
+  const exportBatchResults = async (format: 'wide' | 'tidy') => {
+    const resultRecords = visibleRows.filter(item => (
+      selectedIds.includes(item.mouse_db_id)
+      && (item.has_result || ['completed', 'already_accepted'].includes(item.preflight))
+    ))
+    const experimentIds = Array.from(new Set(resultRecords.map(item => item.experiment_id)))
+    if (!experimentIds.length) {
+      message.warning('当前所选小鼠还没有可导出的正式分析结果')
+      return
+    }
+    try {
+      const blob = await downloadResults(experimentIds, format, selectedIds)
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `mousetrack-${paradigm}-${format}.csv`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      message.success('正式分析结果已导出')
+    } catch (error: any) {
+      message.error(error?.response?.data?.detail || '结果导出失败')
+    }
+  }
+
+  const runBatch = async () => {
+    if (!selectedRows.length) return message.warning('没有选中可运行的实验记录')
+    setRunning(true)
+    let batch
+    try {
+      batch = await createAnalysisBatch({
+        project_id: projectId!,
+        record_ids: selectedRows.map(item => item.id),
+        name: `批量分析 ${new Date().toISOString().slice(0, 10)}`,
+        requested_backend: capabilities?.recommended_backend || 'auto',
+        resource_profile: 'balanced',
+        settings_snapshot: { source: 'batch-analysis-center', worker_count: 3 },
+      })
+    } catch (error: any) {
+      setRunning(false)
+      message.error(error?.response?.data?.detail || '无法创建批量分析计划')
+      return
+    }
+    const jobByRecord = new Map(
+      batch.jobs.map(job => [job.experiment_record_id, job]),
+    )
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < selectedRows.length) {
+        const record = selectedRows[cursor]
+        cursor += 1
+        setRows(current => current.map(item => (
+          item.id === record.id
+            ? { ...item, preflight: 'running', detail: '正在自动追踪并计算指标', progress: 35 }
+            : item
+        )))
+        const job = jobByRecord.get(record.id)
+        if (job) {
+          void updateAnalysisJob(batch.id, job.id, {
+            status: 'running',
+            progress: 10,
+            current_stage: 'tracking',
+            actual_backend: 'cpu_opencv',
+            device_info: { mode: 'browser-worker' },
+            fallback_reason: capabilities?.cuda_available
+              ? 'GPU worker尚未启用，当前使用CPU兼容执行'
+              : undefined,
+          })
+        }
+        try {
+          const analysis = await analyzeWorkflow(
+            record.experiment_id,
+            record.mouse_id,
+            record.mouse_db_id,
+            { trackingMode: 'assigned_video', trackingParams: trackingPlan },
+          )
+          setRows(current => current.map(item => (
+            item.id === record.id
+              ? {
+                  ...item,
+                  preflight: 'completed',
+                  detail: '分析完成，结果已保存；可按需查看轨迹',
+                  progress: 100,
+                  analysisId: analysis.id,
+                }
+              : item
+          )))
+          if (job) {
+            void updateAnalysisJob(batch.id, job.id, {
+              status: 'completed',
+              progress: 100,
+              current_stage: 'completed',
+              actual_backend: 'cpu_opencv',
+              analysis_id: analysis.id,
+              device_info: { mode: 'browser-worker' },
+            })
+          }
+        } catch (error: any) {
+          const detail = error?.response?.data?.detail
+          setRows(current => current.map(item => (
+            item.id === record.id
+              ? {
+                  ...item,
+                  preflight: 'failed',
+                  detail: typeof detail === 'string' ? detail : detail?.message || '分析失败',
+                  progress: 100,
+                }
+              : item
+          )))
+          if (job) {
+            const detail = error?.response?.data?.detail
+            void updateAnalysisJob(batch.id, job.id, {
+              status: 'failed',
+              progress: 100,
+              current_stage: 'failed',
+              actual_backend: 'cpu_opencv',
+              error_message: typeof detail === 'string' ? detail : detail?.message || '分析失败',
+            })
+          }
+        }
+      }
+    }
+    await Promise.all(Array.from(
+      { length: Math.min(3, selectedRows.length) },
+      () => worker(),
+    ))
+    setRunning(false)
+    message.success('本批任务已运行完毕；成功结果已保存并可用于绘图')
+  }
+
+  return (
+    <div className="batch-analysis-workspace">
+      <Title level={4}>批量分析中心</Title>
+      <Paragraph type="secondary">
+        选择项目和小鼠实验记录后，系统按每个范式的推荐参数并行追踪和分析。
+        分析成功后结果会立即保存；轨迹预览用于质量检查，不阻断批量处理和绘图。
+      </Paragraph>
+      <Card style={{ marginBottom: 16 }}>
+        <Space wrap>
+          <Text strong>目标项目</Text>
+          <Select
+            aria-label="批量分析目标项目"
+            value={projectId}
+            style={{ width: 260 }}
+            placeholder="选择项目"
+            options={projects.map(item => ({ value: item.id, label: item.name }))}
+            onChange={setProjectId}
+          />
+          <Text strong>实验类型</Text>
+          <Select
+            aria-label="批量分析实验类型"
+            value={paradigm}
+            style={{ width: 210 }}
+            placeholder="先选择实验类型"
+            disabled={!projectId}
+            options={Array.from(new Set(rows.map(item => item.paradigm))).map(value => ({
+              value,
+              label: value,
+            }))}
+            onChange={setParadigm}
+          />
+          <Space>
+            <Switch
+              aria-label="重新分析已有结果"
+              checked={includeAccepted}
+              onChange={setIncludeAccepted}
+            />
+            <Text>重新分析已有正式结果</Text>
+          </Space>
+          <Button
+            icon={<ReloadOutlined />}
+            loading={loading}
+            disabled={!projectId}
+            onClick={() => preflight()}
+          >
+            重新预检
+          </Button>
+        </Space>
+      </Card>
+
+      {projectId && paradigm && (
+        <Card
+          title="批量标定与分析方案"
+          extra={configurationAppliedAt && <Tag color="green">本批配置已应用</Tag>}
+          style={{ marginBottom: 16 }}
+        >
+          <Alert
+            type="info"
+            showIcon
+            message="先配置一条代表记录，再将同一装置标定和分析方案应用到本批次"
+            description="装置位置、拍摄机位和视频分辨率必须一致。系统会为每个目标实验保存配置副本和应用时间，后续修改代表记录不会静默改变已应用的批次。"
+            style={{ marginBottom: 14 }}
+          />
+          {paradigm === 'BARNES' && (
+            <Alert
+              type="warning"
+              showIcon
+              message="Barnes 仅共享追踪方案，不整套复制标定"
+              description="每只小鼠的目标逃生洞可能不同，目标洞仍需逐鼠确认。"
+              style={{ marginBottom: 14 }}
+            />
+          )}
+          <Space wrap style={{ marginBottom: 16 }}>
+            <Text strong>代表记录</Text>
+            <Select
+              aria-label="批量配置代表记录"
+              value={sourceRecordId}
+              onChange={setSourceRecordId}
+              style={{ width: 320 }}
+              options={visibleRows.map(item => ({
+                value: item.id,
+                label: `${item.mouse_id} · ${item.experiment_name} · 第 ${item.repeat_number} 次`,
+              }))}
+            />
+            <Button
+              icon={<SettingOutlined />}
+              disabled={!sourceRecordId}
+              onClick={() => {
+                const source = rows.find(item => item.id === sourceRecordId)
+                if (source) navigate(
+                  `/workspace/${source.experiment_id}?record_id=${source.id}&return_to=batch`,
+                )
+              }}
+            >
+              打开代表记录配置标定
+            </Button>
+          </Space>
+          <Card size="small" title="统一追踪与分析参数" style={{ marginBottom: 14 }}>
+            <Row gutter={[12, 12]}>
+              {[
+                ['background_samples', '背景采样帧数', 5, 1000],
+                ['difference_threshold', '前景差异阈值', 1, 255],
+                ['min_area_px', '最小目标面积', 0, 100000],
+                ['max_area_px', '最大目标面积', 1, 1000000],
+                ['max_link_distance_px', '相邻帧最大关联距离', 1, 10000],
+                ['max_gap_frames', '允许短暂丢失帧数', 0, 10000],
+                ['component_merge_distance_px', '鼠体碎片合并距离', 0, 10000],
+                ['erosion_iterations', '前景腐蚀次数', 0, 5],
+              ].map(([key, label, min, max]) => (
+                <GridCol xs={24} md={12} lg={6} key={String(key)}>
+                  <Text>{label}</Text>
+                  <InputNumber
+                    aria-label={String(label)}
+                    min={Number(min)}
+                    max={Number(max)}
+                    value={Number(trackingPlan[String(key)] ?? 0)}
+                    onChange={value => {
+                      setTrackingPlan(current => ({
+                        ...current,
+                        [String(key)]: Number(value || 0),
+                      }))
+                      setConfigurationAppliedAt('')
+                    }}
+                    style={{ width: '100%', marginTop: 4 }}
+                  />
+                </GridCol>
+              ))}
+              <GridCol xs={24} md={12} lg={6}>
+                <Text>背景模型</Text>
+                <Select
+                  aria-label="批量背景模型"
+                  value={String(trackingPlan.background_method || 'mean')}
+                  onChange={value => {
+                    setTrackingPlan(current => ({ ...current, background_method: value }))
+                    setConfigurationAppliedAt('')
+                  }}
+                  options={[
+                    { value: 'mean', label: '均值背景' },
+                    { value: 'median', label: '中值背景' },
+                    { value: 'bright_percentile', label: '亮背景百分位' },
+                  ]}
+                  style={{ width: '100%', marginTop: 4 }}
+                />
+              </GridCol>
+            </Row>
+          </Card>
+          <Space wrap>
+            <Button
+              type="primary"
+              icon={<SaveOutlined />}
+              loading={applyingConfiguration}
+              disabled={!sourceRecordId || !selectedScopeRows.length}
+              onClick={applyConfiguration}
+            >
+              一键应用至所选 {selectedScopeRows.length} 条记录
+            </Button>
+            <Text type="secondary">
+              应用范围跟随下方小鼠勾选；缺少标定但视频输入完整的记录也可以先被选中。
+            </Text>
+          </Space>
+        </Card>
+      )}
+
+      <Row gutter={[14, 14]} style={{ marginBottom: 16 }}>
+        <GridCol xs={12} lg={6}><Card><Statistic title="可运行" value={readyCount} prefix={<CheckCircleOutlined />} /></Card></GridCol>
+        <GridCol xs={12} lg={6}><Card><Statistic title="需要处理" value={blockedCount} prefix={<WarningOutlined />} /></Card></GridCol>
+        <GridCol xs={12} lg={6}><Card><Statistic title="默认跳过" value={skippedCount} /></Card></GridCol>
+        <GridCol xs={12} lg={6}><Card><Statistic title="已完成" value={finishedCount} /></Card></GridCol>
+      </Row>
+
+      {!projectId || !paradigm ? (
+        <Empty description="请选择项目和实验类型以展开小鼠" />
+      ) : (
+        <Card
+          title="逐鼠实验记录预检"
+          extra={(
+            <Space wrap>
+              <Button
+                icon={<DownloadOutlined />}
+                disabled={!selectedIds.length}
+                onClick={() => exportBatchResults('wide')}
+              >
+                导出宽表结果
+              </Button>
+              <Button
+                icon={<DownloadOutlined />}
+                disabled={!selectedIds.length}
+                onClick={() => exportBatchResults('tidy')}
+              >
+                导出长表结果
+              </Button>
+              <Button
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                loading={running}
+                disabled={!selectedRows.length}
+                onClick={runBatch}
+              >
+                一键并行处理 {selectedIds.length} 只小鼠 · {selectedRows.length} 条记录
+              </Button>
+            </Space>
+          )}
+        >
+          <Alert
+            type="info"
+            showIcon
+            message="默认自动勾选所有输入完整、标定完整且没有正式结果的记录"
+            description="当前 CPU 指标计算最多并行 3 条；同一记录不会在本批次重复提交。GPU 后端接入后仍使用同一入口。"
+            style={{ marginBottom: 14 }}
+          />
+          <Table
+            rowKey="mouse_db_id"
+            loading={loading}
+            dataSource={subjects}
+            pagination={{ pageSize: 15 }}
+            rowSelection={{
+              selectedRowKeys: selectedIds,
+              getCheckboxProps: (item: BatchSubject) => ({ disabled: item.configurableRecords.length === 0 }),
+              onChange: (keys: Key[]) => setSelectedIds(keys.map(Number)),
+            }}
+          >
+            <Table.Column title="小鼠" dataIndex="mouse_id" />
+            <Table.Column
+              title="完整实验记录"
+              render={(_: unknown, item: BatchSubject) => (
+                <Space direction="vertical" size={0}>
+                  {item.records.map(record => (
+                    <Text key={record.id} type="secondary">
+                      第 {record.repeat_number} 次 · {record.performed_at?.slice(0, 10) || '未填写日期'} · {STATUS_META[record.preflight].label}
+                    </Text>
+                  ))}
+                </Space>
+              )}
+            />
+            <Table.Column
+              title="预检/运行状态"
+              width={260}
+              render={(_: unknown, item: BatchSubject) => (
+                <Space direction="vertical" size={2} style={{ width: '100%' }}>
+                  <Tag color={item.readyRecords.length ? 'green' : 'default'}>
+                    {item.readyRecords.length ? `${item.readyRecords.length} 条可运行` : '当前无需运行'}
+                  </Tag>
+                  {item.records.some(record => record.preflight === 'running') && <Progress percent={35} size="small" status="active" />}
+                </Space>
+              )}
+            />
+            <Table.Column
+              title="操作"
+              width={130}
+              render={(_: unknown, item: BatchSubject) => (
+                <Button
+                  type="link"
+                  icon={<ExperimentOutlined />}
+                  onClick={() => navigate(
+                    `/workspace/${item.records[0].experiment_id}?record_id=${item.records[0].id}`,
+                  )}
+                >
+                  查看记录
+                </Button>
+              )}
+            />
+          </Table>
+        </Card>
+      )}
+    </div>
+  )
+}
