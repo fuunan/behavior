@@ -26,17 +26,17 @@ class SPAStaticFiles(StaticFiles):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用生命周期"""
-    # 启动时
-    from backend.app.models.base import engine, Base
-    from backend.app.schema_compat import upgrade_existing_schema
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(upgrade_existing_schema)
-    from backend.app.api.v1.analysis_batches import recover_batches
-    await recover_batches()
-    yield
-    # 关闭时
-    await engine.dispose()
+    # 启动只检查版本，不再静默建表、加列或回填历史数据。
+    from backend.app.database_migrations import assert_connection_ready
+    from backend.app.models.base import engine
+    try:
+        async with engine.connect() as conn:
+            await conn.run_sync(assert_connection_ready)
+        from backend.app.api.v1.analysis_batches import recover_batches
+        await recover_batches()
+        yield
+    finally:
+        await engine.dispose()
 
 
 def create_app() -> FastAPI:

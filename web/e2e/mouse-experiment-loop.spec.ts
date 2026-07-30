@@ -3,6 +3,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { prepareDatabase } from './database'
 
 let backend: ChildProcess
 let runtimeDir: string
@@ -55,6 +56,8 @@ test.beforeAll(async () => {
   writeFileSync(trackingCsv, lines.join('\n'))
 
   const projectRoot = path.resolve(process.cwd(), '..')
+  const databaseUrl = windowsSqliteUrl(path.join(runtimeDir, 'mouse-loop.db'))
+  prepareDatabase(projectRoot, databaseUrl)
   backend = spawn(
     process.platform === 'win32' ? 'python' : 'python3',
     ['-m', 'uvicorn', 'backend.app.main:app', '--host', '127.0.0.1', '--port', '18765', '--log-level', 'warning'],
@@ -62,7 +65,7 @@ test.beforeAll(async () => {
       cwd: projectRoot,
       env: {
         ...process.env,
-        DATABASE_URL: windowsSqliteUrl(path.join(runtimeDir, 'mouse-loop.db')),
+        DATABASE_URL: databaseUrl,
         FILE_STORAGE_ROOT: path.join(runtimeDir, 'files'),
         RAW_LIBRARY_ROOT: path.join(runtimeDir, 'raw'),
         STANDALONE_MODE: 'true',

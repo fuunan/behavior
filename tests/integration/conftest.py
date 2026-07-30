@@ -38,6 +38,9 @@ def live_behaviorapp_server(tmp_path_factory):
         "STANDALONE_MODE": "true",
         "DEBUG": "false",
     })
+    from backend.app.database_migrations import upgrade_database
+
+    upgrade_database(environment["DATABASE_URL"])
     process = subprocess.Popen(
         [
             sys.executable, "-m", "uvicorn", "backend.app.main:app",

@@ -49,6 +49,7 @@ gpu = [
 behaviorapp = "desktop.app:main"
 behaviorapp-cli = "scripts.behaviorapp_cli:cli"
 behaviorapp-import-v1 = "scripts.migrations.import_v1:import_v1"
+behaviorapp-database = "scripts.database_migration:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

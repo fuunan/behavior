@@ -656,3 +656,15 @@ revision 门禁和副本演练，不提前新增 Artifact schema。
 
 用户没有软件开发经验。此后编写或更新任何计划时，除技术范围、风险和验收条件外，
 必须为整体阶段及每个实施切片说明“完成后的用户收益”，并优先使用非技术语言。
+
+## 21. R4.1 候选实现交接（2026-07-30）
+
+R4.1 已建立 `20260730_0001` 历史兼容基线和 `20260730_0002` 约束补齐迁移。应用
+启动只检查 revision，不再执行 `create_all()` 或 `schema_compat`。SQLite 迁移使用
+临时副本成功后原子替换，失败时原库不变；备份与恢复使用 SQLite backup API。
+
+正式数据库只读审计和副本演练通过，正式库内容校验和与修改时间未变化。后端全量
+`208 passed, 1 skipped`，前端构建通过，Playwright `5 passed`。唯一未完成门禁是
+真实 PostgreSQL 实例升级：本机没有 Docker/PostgreSQL，当前只有 PostgreSQL 离线
+SQL 编译通过。因此不得创建 R4.1 accepted 标签，也不得迁移正式数据库。详细报告见
+`docs/R4_1_DATABASE_MIGRATION_USER_ACCEPTANCE_2026-07-30.md`。
