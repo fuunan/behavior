@@ -639,5 +639,6 @@ annotated tag `refactor-r3-accepted-2026-07-30`，不自动推送或合并 `mast
 - 前端构建通过；
 - Playwright 全量 `5 passed`。
 
-完整结果见 `docs/R3_COMPLETE_USER_ACCEPTANCE_2026-07-30.md`。当前等待用户确认 R3
-整体通过；确认前不创建完整 R3 accepted 标签、不恢复 R4 编码。
+完整结果见 `docs/R3_COMPLETE_USER_ACCEPTANCE_2026-07-30.md`。用户于 2026-07-30
+确认 R3 整体通过；收尾时创建包含该确认记录的验收提交，并让完整 R3 accepted 标签
+指向该提交。R4 必须从这一完整验收标签恢复，不得从 R3.1 中间标签开始编码。

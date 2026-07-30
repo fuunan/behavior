@@ -5,15 +5,15 @@
 > 状态：执行基线  
 > 适用范围：现有 BehaviorApp v2 的结构收敛、部署减负与后续 ML 接入准备
 
-当前执行状态：`R3.1 已通过用户验收；R3.2/R3.3 已完成实现和自动化门禁，等待用户
-确认 R3 整体通过；R4 编码暂停`。
+当前执行状态：`R3.1、R3.2、R3.3 已通过自动化门禁和用户整体验收；完成验收提交与
+完整 R3 accepted 标签后可恢复 R4 规划`。
 
 R3.1 已于 2026-07-30 通过用户验收。首个可验收切片与明确排除项见
 `docs/R3_PREPROCESSING_BOUNDARY_PLAN_2026-07-30.md`，实现结果和人工测试范围见
 `docs/R3_PREPROCESSING_BOUNDARY_USER_ACCEPTANCE_2026-07-30.md`。R3.2/R3.3 的实现
 计划和整体结果见 `docs/R3_REMAINING_IMPLEMENTATION_PLAN_2026-07-30.md` 与
-`docs/R3_COMPLETE_USER_ACCEPTANCE_2026-07-30.md`。用户确认 R3 整体通过前，不得继续
-R4 编码或创建完整 R3 accepted 标签。
+`docs/R3_COMPLETE_USER_ACCEPTANCE_2026-07-30.md`。用户已于 2026-07-30 确认 R3
+整体通过；R4 必须从完整 R3 accepted 标签开始，不得从 R3.1 中间标签开始编码。
 
 审计结论、风险归属和 R2 准入条件见
 `docs/REFACTORING_BASELINE_AUDIT_2026-07-30.md`。后续“后端全量回归”统一指仓库根目录
