@@ -954,6 +954,50 @@ def test_library_sync_repairs_unique_stale_unicode_path_in_place(
     assert [item["id"] for item in matching] == [recording_id]
 
 
+def test_library_sync_skips_inaccessible_legacy_recording_paths(
+    client, auth_headers, monkeypatch
+):
+    from backend.app.config import get_settings
+    from backend.app.services.preprocessing_kernel import (
+        PreprocessingService as PreprocessingKernel,
+    )
+
+    suffix = uuid.uuid4().hex[:8]
+    project = client.post(
+        "/api/v1/projects",
+        headers=auth_headers,
+        json={"name": f"Raw 不可访问历史路径-{suffix}"},
+    ).json()
+    originals = Path(get_settings().raw_library_root) / "originals"
+    source = originals / f"inaccessible-{suffix}.avi"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    _synthetic_quadrant_video(source)
+    registered = client.post(
+        "/api/v1/preprocessing/recordings/register",
+        headers=auth_headers,
+        json={"project_id": project["id"], "paths": [str(source)]},
+    )
+    assert registered.status_code == 200, registered.text
+    recording_id = registered.json()[0]["id"]
+
+    original_recording_path = PreprocessingKernel.recording_path
+
+    def inaccessible_path(self, recording):
+        if recording.id == recording_id:
+            raise PermissionError("legacy path is not readable")
+        return original_recording_path(self, recording)
+
+    monkeypatch.setattr(
+        PreprocessingKernel, "recording_path", inaccessible_path
+    )
+    synced = client.post(
+        "/api/v1/preprocessing/recordings/sync-library",
+        headers=auth_headers,
+        params={"project_id": project["id"]},
+    )
+    assert synced.status_code == 200, synced.text
+
+
 def test_activity_mask_is_saved_previewed_assigned_and_used_for_tracking(
     client, auth_headers, tmp_path
 ):
@@ -1110,3 +1154,73 @@ def test_activity_mask_is_saved_previewed_assigned_and_used_for_tracking(
     )
     assert polygon_mask[40, 48] == 255
     assert polygon_mask[8, 8] == 0
+
+
+def test_raw_delete_protection_and_cross_mouse_assignment_isolation(
+    client, auth_headers, tmp_path
+):
+    project, experiment, mice = _project_experiment_and_mice(
+        client, auth_headers
+    )
+    source = tmp_path / "shared-source.avi"
+    _synthetic_quadrant_video(source)
+    recording = client.post(
+        "/api/v1/preprocessing/recordings/register",
+        headers=auth_headers,
+        json={"project_id": project["id"], "paths": [str(source)]},
+    ).json()[0]
+    recipe = client.post(
+        "/api/v1/preprocessing/recipes",
+        headers=auth_headers,
+        json={
+            "project_id": project["id"],
+            "name": "跨鼠删除隔离",
+            "materialize": False,
+            "operations": [{"type": "grid_split", "rows": 1, "cols": 2}],
+        },
+    ).json()
+    outputs = client.post(
+        "/api/v1/preprocessing/runs",
+        headers=auth_headers,
+        json={"recording_id": recording["id"], "recipe_id": recipe["id"]},
+    ).json()["outputs"]
+
+    assignments = []
+    for output, mouse in zip(outputs, mice[:2]):
+        response = client.post(
+            "/api/v1/preprocessing/assignments",
+            headers=auth_headers,
+            json={
+                "output_id": output["id"],
+                "experiment_id": experiment["id"],
+                "mouse_id": mouse["id"],
+                "slot_key": "test",
+                "role": "focal",
+            },
+        )
+        assert response.status_code == 200, response.text
+        assignments.append(response.json())
+
+    protected = client.delete(
+        f"/api/v1/preprocessing/recordings/{recording['id']}",
+        headers=auth_headers,
+    )
+    assert protected.status_code == 409
+    assert "预处理子单元" in protected.text
+
+    removed = client.delete(
+        f"/api/v1/preprocessing/assignments/{assignments[0]['id']}",
+        headers=auth_headers,
+    )
+    assert removed.status_code == 204
+    remaining = client.get(
+        f"/api/v1/preprocessing/assignments?experiment_id={experiment['id']}",
+        headers=auth_headers,
+    ).json()
+    assert {item["id"] for item in remaining} == {assignments[1]["id"]}
+    second_readiness = client.get(
+        f"/api/v1/workflows/experiments/{experiment['id']}"
+        f"/mice/{mice[1]['id']}/readiness",
+        headers=auth_headers,
+    ).json()
+    assert second_readiness["ready"] is True

@@ -33,7 +33,7 @@ from backend.app.schemas.preprocessing import (
 from backend.app.services.barnes_service import BarnesService
 from backend.app.services.analysis_run_service import AnalysisRunCoordinator
 from backend.app.services.plotting_service import PlottingService
-from backend.app.services.preprocessing_service import PreprocessingService
+from backend.app.services.preprocessing_service import PreprocessingServices
 from backend.app.services.observation_service import ObservationService
 from backend.app.services.workflow_service import WorkflowService
 from backend.app.services.experiment_service import ExperimentService
@@ -612,7 +612,7 @@ async def _call_tool(
     plotting = PlottingService(
         db, LocalFileStore(get_settings().file_storage_root)
     )
-    preprocessing = PreprocessingService(
+    preprocessing = PreprocessingServices(
         db,
         LocalFileStore(get_settings().file_storage_root),
         get_settings().raw_library_root,
@@ -620,7 +620,7 @@ async def _call_tool(
     observations = ObservationService(db)
     curation = ResultCurationService(db)
     if name == "behaviorapp.register_raw_recordings":
-        recordings = await preprocessing.register_recordings(
+        recordings = await preprocessing.raw_media.register_recordings(
             int(arguments["project_id"]),
             [str(path) for path in arguments["paths"]],
         )
@@ -637,7 +637,7 @@ async def _call_tool(
             for item in recordings
         ])
     if name == "behaviorapp.list_raw_recordings":
-        recordings = await preprocessing.list_recordings(
+        recordings = await preprocessing.raw_media.list_recordings(
             int(arguments["project_id"])
             if arguments.get("project_id") is not None else None
         )
@@ -654,7 +654,7 @@ async def _call_tool(
         } for item in recordings])
     if name == "behaviorapp.update_raw_recording":
         recording_id = int(arguments["recording_id"])
-        item = await preprocessing.update_recording(
+        item = await preprocessing.raw_media.update_recording(
             recording_id,
             {
                 key: value for key, value in arguments.items()
@@ -669,11 +669,11 @@ async def _call_tool(
             "status": item.status,
         })
     if name == "behaviorapp.get_raw_recording_lineage":
-        return _text_result(await preprocessing.recording_lineage(
+        return _text_result(await preprocessing.catalog.recording_lineage(
             int(arguments["recording_id"])
         ))
     if name == "behaviorapp.delete_raw_recording":
-        item = await preprocessing.delete_recording(
+        item = await preprocessing.raw_media.delete_recording(
             int(arguments["recording_id"])
         )
         return _text_result({
@@ -683,7 +683,7 @@ async def _call_tool(
         })
     if name == "behaviorapp.create_raw_acquisition":
         request = RawAcquisitionCreate.model_validate(arguments)
-        item = await preprocessing.create_acquisition(
+        item = await preprocessing.acquisition_drafts.create_acquisition(
             **request.model_dump(),
             created_by=None,
         )
@@ -697,11 +697,15 @@ async def _call_tool(
         })
     if name == "behaviorapp.confirm_raw_assignment_drafts":
         acquisition_id = int(arguments["acquisition_id"])
-        drafts = await preprocessing.acquisition_drafts(acquisition_id)
-        assignments = await preprocessing.confirm_acquisition_drafts(
-            acquisition_id,
-            [int(item) for item in arguments.get("output_ids") or []],
-            assigned_by=None,
+        drafts = await preprocessing.acquisition_drafts.acquisition_drafts(
+            acquisition_id
+        )
+        assignments = await (
+            preprocessing.acquisition_drafts.confirm_acquisition_drafts(
+                acquisition_id,
+                [int(item) for item in arguments.get("output_ids") or []],
+                assigned_by=None,
+            )
         )
         return _text_result({
             "drafts": drafts,
@@ -716,7 +720,7 @@ async def _call_tool(
             ],
         })
     if name == "behaviorapp.create_preprocess_recipe":
-        recipe = await preprocessing.create_recipe(
+        recipe = await preprocessing.planning.create_recipe(
             int(arguments["project_id"]),
             str(arguments["name"]),
             [
@@ -732,7 +736,7 @@ async def _call_tool(
             "materialize": recipe.materialize,
         })
     if name == "behaviorapp.execute_preprocessing":
-        run, outputs = await preprocessing.execute(
+        run, outputs = await preprocessing.execution.execute(
             int(arguments["recording_id"]),
             int(arguments["recipe_id"]),
         )
@@ -754,7 +758,7 @@ async def _call_tool(
         runs = []
         outputs = []
         for recording_id in arguments["recording_ids"]:
-            run, items = await preprocessing.execute(
+            run, items = await preprocessing.execution.execute(
                 int(recording_id), int(arguments["recipe_id"])
             )
             runs.append({"id": run.id, "status": run.status})
@@ -769,7 +773,7 @@ async def _call_tool(
             } for item in items)
         return _text_result({"runs": runs, "outputs": outputs})
     if name == "behaviorapp.assign_preprocess_output":
-        assignment = await preprocessing.assign(
+        assignment = await preprocessing.assignments.assign(
             AssetAssignmentCreate.model_validate(arguments)
         )
         return _text_result({

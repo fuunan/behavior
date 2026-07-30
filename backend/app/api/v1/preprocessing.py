@@ -23,7 +23,10 @@ from backend.app.schemas.preprocessing import (
     RawAcquisitionCreate, RawAcquisitionUpdate, RawRecordingUpdate,
 )
 from backend.app.services.preprocessing_service import (
-    PreprocessingService, PreviewGenerationError,
+    PreprocessingServices, PreviewGenerationError,
+)
+from backend.app.services.preprocess_planning_service import (
+    PreprocessPlanningService,
 )
 from backend.app.storage.local import LocalFileStore
 
@@ -36,9 +39,9 @@ def _progress_payload(job_id: str) -> dict | None:
     return dict(item) if item is not None else None
 
 
-def _service(db: AsyncSession) -> PreprocessingService:
+def _service(db: AsyncSession) -> PreprocessingServices:
     settings = get_settings()
-    return PreprocessingService(
+    return PreprocessingServices(
         db,
         LocalFileStore(settings.file_storage_root),
         settings.raw_library_root,
@@ -152,7 +155,7 @@ async def register_recordings(
     user: User = Depends(get_current_user),
 ):
     try:
-        items = await _service(db).register_recordings(
+        items = await _service(db).raw_media.register_recordings(
             request.project_id, request.paths
         )
         return [_recording_payload(item) for item in items]
@@ -175,7 +178,7 @@ async def upload_recording_folder(
                 db
             ).get_or_create_preprocessing_staging(user)
             target_project_id = staging.id
-        items = await _service(db).upload_recordings(
+        items = await _service(db).raw_media.upload_recordings(
             target_project_id, files, relative_paths
         )
         return [_recording_payload(item) for item in items]
@@ -191,7 +194,7 @@ async def list_recordings(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    items = await _service(db).list_recordings(
+    items = await _service(db).raw_media.list_recordings(
         project_id, include_deleted=include_deleted, query_text=q
     )
     return [_recording_payload(item) for item in items]
@@ -203,9 +206,9 @@ async def raw_library_info(
     user: User = Depends(get_current_user),
 ):
     service = _service(db)
-    active = await service.list_recordings()
+    active = await service.raw_media.list_recordings()
     return {
-        "root": str(service.raw_library_root),
+        "root": str(service.raw_media.raw_library_root),
         "recording_count": len(active),
         "storage_mode": "project_relative",
         "originals_read_only": True,
@@ -226,7 +229,7 @@ async def sync_raw_library(
                 db
             ).get_or_create_preprocessing_staging(user)
             target_project_id = staging.id
-        items = await _service(db).sync_library(
+        items = await _service(db).raw_media.sync_library(
             target_project_id, acquisition_id=acquisition_id
         )
         return [_recording_payload(item) for item in items]
@@ -242,7 +245,7 @@ async def update_raw_recording(
     user: User = Depends(get_current_user),
 ):
     try:
-        item = await _service(db).update_recording(
+        item = await _service(db).raw_media.update_recording(
             recording_id, request.model_dump(exclude_unset=True)
         )
         return _recording_payload(item)
@@ -257,7 +260,7 @@ async def delete_raw_recording(
     user: User = Depends(get_current_user),
 ):
     try:
-        item = await _service(db).delete_recording(recording_id)
+        item = await _service(db).raw_media.delete_recording(recording_id)
         return _recording_payload(item)
     except ValueError as error:
         message = str(error)
@@ -274,7 +277,7 @@ async def raw_recording_lineage(
     user: User = Depends(get_current_user),
 ):
     try:
-        return await _service(db).recording_lineage(recording_id)
+        return await _service(db).catalog.recording_lineage(recording_id)
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))
 
@@ -286,7 +289,7 @@ async def create_raw_acquisition(
     user: User = Depends(get_current_user),
 ):
     try:
-        item = await _service(db).create_acquisition(
+        item = await _service(db).acquisition_drafts.create_acquisition(
             **request.model_dump(),
             created_by=user.id,
         )
@@ -301,7 +304,7 @@ async def list_raw_acquisitions(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    items = await _service(db).list_acquisitions(project_id)
+    items = await _service(db).acquisition_drafts.list_acquisitions(project_id)
     return [_acquisition_payload(item) for item in items]
 
 
@@ -313,7 +316,7 @@ async def update_raw_acquisition(
     user: User = Depends(get_current_user),
 ):
     try:
-        item = await _service(db).update_acquisition(
+        item = await _service(db).acquisition_drafts.update_acquisition(
             acquisition_id,
             request.model_dump(exclude_unset=True),
         )
@@ -332,7 +335,9 @@ async def raw_acquisition_assignment_drafts(
     user: User = Depends(get_current_user),
 ):
     try:
-        return await _service(db).acquisition_drafts(acquisition_id)
+        return await _service(db).acquisition_drafts.acquisition_drafts(
+            acquisition_id
+        )
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))
 
@@ -348,7 +353,9 @@ async def confirm_raw_acquisition_assignment_drafts(
     user: User = Depends(get_current_user),
 ):
     try:
-        items = await _service(db).confirm_acquisition_drafts(
+        items = await _service(
+            db
+        ).acquisition_drafts.confirm_acquisition_drafts(
             acquisition_id,
             request.output_ids,
             assigned_by=user.id,
@@ -368,7 +375,7 @@ async def preview_recording_frame(
     user: User = Depends(get_current_user),
 ):
     try:
-        content = await _service(db).preview_frame(recording_id)
+        content = await _service(db).media_inspection.preview_frame(recording_id)
         return Response(
             content=content,
             media_type="image/jpeg",
@@ -389,7 +396,7 @@ async def preview_manifest(
     user: User = Depends(get_current_user),
 ):
     try:
-        return await _service(db).preview_manifest(
+        return await _service(db).media_inspection.preview_manifest(
             recording_id, sample_interval_sec
         )
     except PreviewGenerationError as error:
@@ -416,7 +423,7 @@ async def cut_candidates(
     user: User = Depends(get_current_user),
 ):
     try:
-        return await _service(db).preview_manifest(
+        return await _service(db).media_inspection.preview_manifest(
             recording_id, request.sample_interval_sec
         )
     except PreviewGenerationError as error:
@@ -444,7 +451,7 @@ async def recording_frame(
     user: User = Depends(get_current_user),
 ):
     try:
-        content = await _service(db).preview_frame_at(
+        content = await _service(db).media_inspection.preview_frame_at(
             recording_id, time_sec, max_width
         )
         return Response(
@@ -464,40 +471,9 @@ async def validate_segments(
     request: SegmentValidationRequest,
     user: User = Depends(get_current_user),
 ):
-    duration = float(request.duration_sec)
-    normalized = []
-    errors = []
-    for index, segment in enumerate(request.segments, start=1):
-        try:
-            start = float(segment.get("start_sec"))
-            end = float(segment.get("end_sec"))
-        except (TypeError, ValueError):
-            errors.append({"index": index, "message": "开始和结束时间必须是数字"})
-            continue
-        if start < 0 or end <= start or end > duration:
-            errors.append({
-                "index": index,
-                "message": f"时间段必须位于 0–{duration:.3f} 秒内且结束时间大于开始时间",
-            })
-            continue
-        normalized.append({
-            "label": str(segment.get("label") or f"T{index:02d}"),
-            "start_sec": round(start, 3),
-            "end_sec": round(end, 3),
-        })
-    ordered = sorted(normalized, key=lambda item: item["start_sec"])
-    for previous, current in zip(ordered, ordered[1:]):
-        if current["start_sec"] < previous["end_sec"]:
-            errors.append({
-                "index": normalized.index(current) + 1,
-                "message": f"{previous['label']} 与 {current['label']} 存在重叠",
-            })
-    return {
-        "valid": not errors,
-        "segments": ordered,
-        "errors": errors,
-        "estimated_segment_count": len(ordered),
-    }
+    return PreprocessPlanningService.validate_segments(
+        request.duration_sec, request.segments
+    )
 
 
 @router.post("/recipes", summary="创建可复用预处理配方")
@@ -513,7 +489,7 @@ async def create_recipe(
                 db
             ).get_or_create_preprocessing_staging(user)
             target_project_id = staging.id
-        item = await _service(db).create_recipe(
+        item = await _service(db).planning.create_recipe(
             target_project_id,
             request.name,
             request.operations,
@@ -530,7 +506,7 @@ async def list_recipes(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    items = await _service(db).list_recipes(project_id)
+    items = await _service(db).planning.list_recipes(project_id)
     return [_recipe_payload(item) for item in items]
 
 
@@ -541,7 +517,7 @@ async def execute_preprocessing(
     user: User = Depends(get_current_user),
 ):
     try:
-        run, outputs = await _service(db).execute(
+        run, outputs = await _service(db).execution.execute(
             request.recording_id, request.recipe_id
         )
         return {
@@ -597,7 +573,7 @@ async def execute_preprocessing_batch(
                         (recording_index + ratio) / total * 100, 1
                     )
 
-            run, items = await _service(db).execute(
+            run, items = await _service(db).execution.execute(
                 recording_id,
                 request.recipe_id,
                 progress_callback=report_recording if job_id else None,
@@ -651,7 +627,7 @@ async def list_outputs(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    items = await _service(db).list_outputs(project_id, recording_id)
+    items = await _service(db).catalog.list_outputs(project_id, recording_id)
     return [_output_payload(item) for item in items]
 
 
@@ -662,7 +638,7 @@ async def preview_output_frame(
     user: User = Depends(get_current_user),
 ):
     try:
-        content = await _service(db).preview_output_frame(output_id)
+        content = await _service(db).catalog.preview_output_frame(output_id)
         return Response(
             content=content,
             media_type="image/jpeg",
@@ -679,7 +655,9 @@ async def create_assignment(
     user: User = Depends(get_current_user),
 ):
     try:
-        item = await _service(db).assign(request, assigned_by=user.id)
+        item = await _service(db).assignments.assign(
+            request, assigned_by=user.id
+        )
         return _assignment_payload(item)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
@@ -693,7 +671,7 @@ async def list_assignments(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    items = await _service(db).list_assignments(experiment_id)
+    items = await _service(db).assignments.list_assignments(experiment_id)
     return [_assignment_payload(item) for item in items]
 
 
@@ -703,5 +681,5 @@ async def delete_assignment(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    if not await _service(db).delete_assignment(assignment_id):
+    if not await _service(db).assignments.delete_assignment(assignment_id):
         raise HTTPException(status_code=404, detail="分配记录不存在")

@@ -23,7 +23,7 @@ from backend.app.models.preprocessing import (
     RawRecording,
 )
 from backend.app.services.preprocessing_service import (
-    PreprocessingService,
+    PreprocessingServices,
     _preview_frame,
 )
 from backend.app.storage.local import LocalFileStore
@@ -178,11 +178,12 @@ class AssignedMediaResolver:
                         "RAW_RECORDING_NOT_FOUND",
                         f"{label}对应的原始录像不存在",
                     )
-                preprocessing = PreprocessingService(
+                preprocessing = PreprocessingServices(
                     self.db, self.store, self.raw_library_root
                 )
                 path = self._checked_path(
-                    preprocessing.recording_path(recording), label=label
+                    preprocessing.raw_media.recording_path(recording),
+                    label=label,
                 )
                 media_info = {
                     **dict(recording.media_info or {}),
@@ -354,11 +355,11 @@ class CalibrationFrameResolver:
         )
         assignment = assignment_result.scalar_one_or_none()
         if assignment is not None:
-            return await PreprocessingService(
+            return await PreprocessingServices(
                 self.db,
                 self.media_resolver.store,
                 self.media_resolver.raw_library_root,
-            ).preview_output_frame(assignment.output_id)
+            ).catalog.preview_output_frame(assignment.output_id)
 
         videos = manifest.get("videos") or []
         if videos:
@@ -382,11 +383,11 @@ class CalibrationFrameResolver:
         unit = unit_result.scalar_one_or_none()
         if unit is not None:
             if unit.preprocess_output_id is not None:
-                return await PreprocessingService(
+                return await PreprocessingServices(
                     self.db,
                     self.media_resolver.store,
                     self.media_resolver.raw_library_root,
-                ).preview_output_frame(unit.preprocess_output_id)
+                ).catalog.preview_output_frame(unit.preprocess_output_id)
             resolved = await self.media_resolver.resolve_unit(
                 unit,
                 manifest=manifest,

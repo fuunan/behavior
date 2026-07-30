@@ -3,7 +3,7 @@
 更新时间：2026-07-29  
 实际开发目录：`D:\app\BehaviorApp`  
 GitHub：`https://github.com/fuunan/behavior`  
-当前分支：`master`  
+当前分支：`codex/refactor-r3`
 已推送基线提交：`0044761410ea3e10361d81670c887f33e33edc68`  
 适用对象：接手项目的新对话、开发者或其他 AI Agent
 
@@ -604,3 +604,23 @@ R3 只规划视频预处理内部服务拆分。开始下一个对话后，先�
 5. `docs/R3_PREPROCESSING_BOUNDARY_PLAN_2026-07-30.md`
 
 然后确认 `git status --short` 为空、检查远端标签推送状态，并只讨论/实现 R3.1 的服务边界。不得把 R4 的 schema/Artifact 迁移、R5 Worker 或 R6 部署修复并入 R3。
+
+## 18. R3.1 实现与验收交接（2026-07-30）
+
+R3.1 已在 `codex/refactor-r3` 完成代码实现和自动化门禁，并于 2026-07-30 通过用户验收。
+预处理职责已拆为 Raw 素材、媒体检查、预处理规划、预处理执行、产物目录、采集草稿和
+正式分配七个明确服务边界；REST、Agent/MCP 和媒体解析调用方不再直接依赖实现内核。
+既有算法和兼容数据库实现保留在内部 kernel，数据库 schema、范式语义、R4 Artifact
+迁移、R5 Worker 和 R6 部署均未并入本阶段。
+
+自动化门禁结果：
+
+- 仓库根目录后端全量：`195 passed`；
+- 前端生产构建：通过；
+- 预处理独立 Playwright：`1 passed`；
+- Playwright 全量：`5 passed`。
+
+完整变更说明、已知边界和用户验收记录见
+`docs/R3_PREPROCESSING_BOUNDARY_USER_ACCEPTANCE_2026-07-30.md`。收尾时创建验收提交与
+annotated tag `refactor-r3-accepted-2026-07-30`，不自动推送或合并 `master`。R4 必须从
+该标签创建新分支，不得把 R4 schema/Artifact 迁移继续写入 R3 分支。

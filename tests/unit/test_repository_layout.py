@@ -77,3 +77,37 @@ def test_analysis_adapters_depend_on_application_service_not_api_routes():
         assert "AnalysisRunCoordinator" in source
         assert "from backend.app.api.v1.workflows import" not in source
         assert "from backend.app.api.v1.barnes import" not in source
+
+
+def test_r3_preprocessing_responsibilities_have_explicit_service_boundaries():
+    services_root = ROOT / "backend" / "app" / "services"
+    expected = {
+        "raw_media_service.py": "class RawMediaService",
+        "media_inspection_service.py": "class MediaInspectionService",
+        "preprocess_planning_service.py": "class PreprocessPlanningService",
+        "preprocess_execution_service.py": "class PreprocessExecutionService",
+        "preprocess_catalog_service.py": "class PreprocessCatalogService",
+        "acquisition_draft_service.py": "class AcquisitionDraftService",
+        "assignment_service.py": "class AssignmentService",
+    }
+    for filename, declaration in expected.items():
+        path = services_root / filename
+        assert path.is_file(), f"missing R3 service: {filename}"
+        source = path.read_text(encoding="utf-8")
+        assert declaration in source
+        assert "backend.app.api." not in source
+
+    facade = services_root / "preprocessing_service.py"
+    facade_source = facade.read_text(encoding="utf-8")
+    assert "class PreprocessingServices" in facade_source
+    assert len(facade_source.splitlines()) < 350
+
+
+def test_preprocessing_adapters_orchestrate_r3_services_not_the_kernel():
+    for relative_path in (
+        "backend/app/api/v1/preprocessing.py",
+        "backend/app/api/v1/agent.py",
+    ):
+        source = (ROOT / relative_path).read_text(encoding="utf-8")
+        assert "PreprocessingServices" in source
+        assert "preprocessing_kernel" not in source
