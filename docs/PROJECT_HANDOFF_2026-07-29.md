@@ -642,3 +642,14 @@ annotated tag `refactor-r3-accepted-2026-07-30`，不自动推送或合并 `mast
 完整结果见 `docs/R3_COMPLETE_USER_ACCEPTANCE_2026-07-30.md`。用户于 2026-07-30
 确认 R3 整体通过；收尾时创建包含该确认记录的验收提交，并让完整 R3 accepted 标签
 指向该提交。R4 必须从这一完整验收标签恢复，不得从 R3.1 中间标签开始编码。
+
+## 20. R4 规划交接（2026-07-30）
+
+R4 分支 `codex/refactor-r4` 已从 `refactor-r3-accepted-2026-07-30` 创建，起点为
+`b51a898`。原先基于 R3.1 的草案保留在 `codex/refactor-r4-draft-r3.1`，不得作为编码
+基线。R4 当前仅完成只读审计和规划，没有修改 schema、正式数据库或用户文件。
+详细计划见 `docs/R4_DATABASE_ARTIFACT_PLAN_2026-07-30.md`。
+
+R3.1、完整 R3 分支及两个 accepted 标签均已推送并核对远端 SHA。开始 R4.1 前仍需
+用户确认 R4 切片与“不迁移正式数据”边界；R4.1 只建立迁移基线、安全运行器、启动
+revision 门禁和副本演练，不提前新增 Artifact schema。
