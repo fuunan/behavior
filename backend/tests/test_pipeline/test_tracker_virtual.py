@@ -1,8 +1,11 @@
 import cv2
 import numpy as np
 import pandas as pd
+import pytest
 
-from backend.app.pipeline.tracker import _group_nearby_contours, track_one_mouse
+from backend.app.pipeline.tracker import (
+    TrackingCanceled, _group_nearby_contours, track_one_mouse,
+)
 
 
 def test_nearby_foreground_fragments_are_grouped_as_one_mouse():
@@ -13,6 +16,16 @@ def test_nearby_foreground_fragments_are_grouped_as_one_mouse():
     groups = _group_nearby_contours([first, second, distant], 25)
 
     assert sorted(len(group) for group in groups) == [1, 2]
+
+
+def test_tracker_honors_cancellation_before_start(tmp_path):
+    with pytest.raises(TrackingCanceled, match="用户取消"):
+        track_one_mouse(
+            str(tmp_path / "unused.avi"),
+            str(tmp_path),
+            str(tmp_path),
+            cancel_check=lambda: True,
+        )
 
 
 def test_virtual_time_and_crop_transform_are_tracked_without_materialization(
@@ -32,6 +45,7 @@ def test_virtual_time_and_crop_transform_are_tracked_without_materialization(
         writer.write(frame)
     writer.release()
 
+    progress = []
     name, ok = track_one_mouse(
         str(source),
         str(tmp_path),
@@ -50,6 +64,7 @@ def test_virtual_time_and_crop_transform_are_tracked_without_materialization(
             "end_sec": 3.0,
             "crop": {"x": 10, "y": 0, "width": 50, "height": 60},
         },
+        progress_callback=progress.append,
     )
 
     assert ok is True
@@ -63,3 +78,5 @@ def test_virtual_time_and_crop_transform_are_tracked_without_materialization(
         "Tailbase_X", "Tailbase_Y", "Detected",
     }.issubset(tracking.columns)
     assert tracking["Detected"].mean() > 0.8
+    assert progress[0] == 0.0
+    assert progress[-1] == 1.0

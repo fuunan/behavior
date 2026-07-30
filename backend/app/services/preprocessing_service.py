@@ -35,6 +35,24 @@ from backend.app.services.observation_service import ObservationService
 VIDEO_SUFFIXES = {".avi", ".mp4", ".mov", ".mkv", ".wmv", ".m4v"}
 
 
+class PreviewGenerationError(ValueError):
+    """可由前端稳定识别的时间轴预览失败。"""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = True,
+        status_code: int = 422,
+    ):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.retryable = retryable
+        self.status_code = status_code
+
+
 def _safe_relative_path(raw_path: str) -> str:
     normalized = str(raw_path or "").replace("\\", "/").strip("/")
     path = PurePosixPath(normalized)
@@ -1183,13 +1201,31 @@ class _PreprocessingServiceCore:
     ) -> dict[str, Any]:
         recording = await self.db.get(RawRecording, recording_id)
         if recording is None:
-            raise ValueError("原始录像不存在")
+            raise PreviewGenerationError(
+                "RECORDING_NOT_FOUND",
+                "原始录像记录不存在。",
+                retryable=False,
+                status_code=404,
+            )
         path = self.recording_path(recording)
         if not path.is_file():
-            raise ValueError("Raw 素材文件已丢失或尚未迁移")
-        return await asyncio.to_thread(
-            _scan_preview, path, sample_interval_sec
-        )
+            raise PreviewGenerationError(
+                "MEDIA_FILE_MISSING",
+                "Raw 素材文件已丢失或尚未迁移。",
+                retryable=False,
+                status_code=404,
+            )
+        try:
+            return await asyncio.to_thread(
+                _scan_preview, path, sample_interval_sec
+            )
+        except PreviewGenerationError:
+            raise
+        except Exception as error:
+            raise PreviewGenerationError(
+                "PREVIEW_SCAN_FAILED",
+                f"扫描视频亮度与运动变化时失败：{error}",
+            ) from error
 
     async def preview_output_frame(self, output_id: int) -> bytes:
         output = await self.db.get(PreprocessOutput, output_id)
@@ -1275,7 +1311,10 @@ def _scan_preview(path: Path, sample_interval_sec: float = 1.0) -> dict[str, Any
 
     capture = cv2.VideoCapture(str(path))
     if not capture.isOpened():
-        raise ValueError(f"无法读取视频: {path}")
+        raise PreviewGenerationError(
+            "VIDEO_OPEN_FAILED",
+            "无法打开视频。请检查文件是否仍存在，以及本机是否支持该视频编码。",
+        )
     fps = float(capture.get(cv2.CAP_PROP_FPS) or 30.0)
     frame_count = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
@@ -1309,7 +1348,10 @@ def _scan_preview(path: Path, sample_interval_sec: float = 1.0) -> dict[str, Any
     finally:
         capture.release()
     if not samples:
-        raise ValueError("视频没有可读取的帧")
+        raise PreviewGenerationError(
+            "NO_READABLE_FRAMES",
+            "视频容器可以打开，但没有解码出可用于时间轴的画面。",
+        )
     brightness_delta = np.abs(np.diff(
         np.asarray([item["brightness"] for item in samples], dtype=float),
         prepend=samples[0]["brightness"],

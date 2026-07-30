@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import math
 
+import cv2
+import numpy as np
+
 from backend.app.services.barnes_service import BarnesService
 from backend.app.services.workflow_service import WorkflowService
 from backend.app.storage.local import LocalFileStore
@@ -52,6 +55,27 @@ def _tracking(holes):
     return rows
 
 
+def _synthetic_video(path):
+    writer = cv2.VideoWriter(
+        str(path),
+        cv2.VideoWriter_fourcc(*"MJPG"),
+        10.0,
+        (64, 64),
+    )
+    assert writer.isOpened()
+    for frame_index in range(6):
+        frame = np.full((64, 64, 3), 220, dtype=np.uint8)
+        cv2.circle(
+            frame,
+            (20 + frame_index * 3, 32),
+            5,
+            (20, 20, 20),
+            -1,
+        )
+        writer.write(frame)
+    writer.release()
+
+
 def test_barnes_full_local_rest_sdk_and_mcp_flow(client, monkeypatch, tmp_path):
     store = LocalFileStore(str(tmp_path / "project-data"))
     monkeypatch.setattr(
@@ -70,9 +94,19 @@ def test_barnes_full_local_rest_sdk_and_mcp_flow(client, monkeypatch, tmp_path):
     })
     assert project_response.status_code == 201
     project = project_response.json()
+    mouse_response = client.post(
+        f"/api/v1/mice?project_id={project['id']}",
+        json={"mouse_id": "1het-m-1", "genotype": "HET"},
+    )
+    assert mouse_response.status_code == 201
+    mouse = mouse_response.json()
     experiment_response = client.post(
         f"/api/v1/experiments?project_id={project['id']}",
-        json={"name": "Barnes 认知实验", "paradigm": "BARNES"},
+        json={
+            "name": "Barnes 认知实验",
+            "paradigm": "BARNES",
+            "mouse_ids": [mouse["id"]],
+        },
     )
     assert experiment_response.status_code == 201
     experiment = experiment_response.json()
@@ -85,7 +119,7 @@ def test_barnes_full_local_rest_sdk_and_mcp_flow(client, monkeypatch, tmp_path):
     ]
     names.append("test5d_2026-07-06_09_36_42_0.avi")
     for name in names:
-        (source / name).write_bytes(b"e2e")
+        _synthetic_video(source / name)
 
     preview = client.post(
         f"/api/v1/barnes/experiments/{experiment['id']}/import/preview",
@@ -100,18 +134,28 @@ def test_barnes_full_local_rest_sdk_and_mcp_flow(client, monkeypatch, tmp_path):
         "probe_count": 1,
         "needs_confirmation": 9,
     }
+    confirmed_rows = [
+        {**row, "mouse_id": mouse["id"]}
+        for row in preview_data["rows"]
+    ]
 
     confirmed = client.post(
         f"/api/v1/barnes/experiments/{experiment['id']}/import/confirm",
         json={
             "project_id": project["id"],
-            "rows": preview_data["rows"],
+            "rows": confirmed_rows,
             "ingestion_strategy": "reference",
             "materialize": False,
         },
     )
     assert confirmed.status_code == 200
     assert len(confirmed.json()["videos"]) == 13
+    calibration_frame = client.get(
+        f"/api/v1/workflows/experiments/{experiment['id']}/calibration-frame"
+    )
+    assert calibration_frame.status_code == 200, calibration_frame.text
+    assert calibration_frame.headers["content-type"].startswith("image/jpeg")
+    assert calibration_frame.content.startswith(b"\xff\xd8")
 
     holes = _holes()
     calibration = client.put(

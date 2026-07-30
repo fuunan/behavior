@@ -3,6 +3,7 @@
 import os
 import csv
 import hashlib
+from typing import Callable
 import cv2
 import numpy as np
 from backend.app.pipeline.file_utils import find_file_recursive, imread_cn, imwrite_cn
@@ -11,6 +12,10 @@ from backend.app.pipeline.file_utils import find_file_recursive, imread_cn, imwr
 TRACKER_ALGORITHM_VERSION = (
     "bgdiff-continuity-keypoints-v17-barnes-dark-subject-scaled-anchor"
 )
+
+
+class TrackingCanceled(RuntimeError):
+    """Raised at cooperative checkpoints when the owning analysis job is canceled."""
 
 
 def _technical_frame(frame, transformation):
@@ -123,6 +128,8 @@ def track_one_mouse(
     output_name=None,
     parameters=None,
     transformation=None,
+    progress_callback: Callable[[float], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
 ):
     """追踪单只小鼠 — 背景差分算法
 
@@ -130,6 +137,11 @@ def track_one_mouse(
     parameters: 用户可理解的追踪参数，包括背景采样数、差异阈值和目标面积范围。
     """
     parameters = parameters or {}
+    progress_callback = progress_callback or (lambda _progress: None)
+    cancel_check = cancel_check or (lambda: False)
+    if cancel_check():
+        raise TrackingCanceled("分析任务已由用户取消")
+    progress_callback(0.0)
     background_samples = max(10, min(500, int(parameters.get("background_samples", 100))))
     difference_threshold = max(1, min(255, int(parameters.get("difference_threshold", 50))))
     min_area_px = max(0.0, float(parameters.get("min_area_px", 20)))
@@ -215,6 +227,9 @@ def track_one_mouse(
     background_frames = []
     sampled = 0
     for idx in rfs:
+        if cancel_check():
+            cap.release()
+            raise TrackingCanceled("分析任务已由用户取消")
         cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame + int(idx))
         ret, frm = cap.read()
         if ret:
@@ -235,6 +250,7 @@ def track_one_mouse(
                 else:
                     background_sum += frame_float
             sampled += 1
+        progress_callback(min(0.12, 0.12 * sampled / max(n_s, 1)))
     if sampled == 0 or (
         background_method in {"median", "bright_percentile"}
         and not background_frames
@@ -358,6 +374,11 @@ def track_one_mouse(
             'IdentityState',
         ])
         for fi, (frame, gpu_gr, gpu_th) in enumerate(processed_frames()):
+            if fi % max(1, fc // 200) == 0:
+                if cancel_check():
+                    cap.release()
+                    raise TrackingCanceled("分析任务已由用户取消")
+                progress_callback(0.12 + 0.88 * fi / max(fc, 1))
             if gpu_processor is not None:
                 gr, th = gpu_gr, gpu_th
             else:
@@ -590,6 +611,7 @@ def track_one_mouse(
             ])
             lx, ly = x, y
     cap.release()
+    progress_callback(1.0)
     # Final continuity guard: GPU/CPU foreground extraction can occasionally
     # nominate the same bright apparatus edge for a run of frames.  Mark
     # implausible transitions as undetected rather than exporting a

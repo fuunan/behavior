@@ -69,3 +69,66 @@ def test_analysis_batch_persists_jobs_and_updates_status(client, auth_headers):
         headers=auth_headers,
     )
     assert started.status_code == 200
+
+
+def test_analysis_job_can_be_rediscovered_by_record_and_canceled(
+    client, auth_headers
+):
+    project = client.post(
+        "/api/v1/projects",
+        headers=auth_headers,
+        json={"name": f"background-{uuid.uuid4().hex[:8]}"},
+    ).json()
+    mouse = client.post(
+        f"/api/v1/mice?project_id={project['id']}",
+        headers=auth_headers,
+        json={"mouse_id": "BACKGROUND-001", "genotype": "WT"},
+    ).json()
+    experiment = client.post(
+        f"/api/v1/experiments?project_id={project['id']}",
+        headers=auth_headers,
+        json={
+            "name": "background-of",
+            "paradigm": "OF",
+            "mouse_ids": [mouse["id"]],
+        },
+    ).json()
+    record = next(
+        item for item in client.get(
+            f"/api/v1/experiments/records?project_id={project['id']}",
+            headers=auth_headers,
+        ).json()
+        if item["experiment_id"] == experiment["id"]
+    )
+    batch = client.post(
+        "/api/v1/analysis-batches",
+        headers=auth_headers,
+        json={
+            "project_id": project["id"],
+            "record_ids": [record["id"]],
+            "settings_snapshot": {
+                "source": "experiment-workspace",
+                "tracking_params": {"difference_threshold": 42},
+            },
+        },
+    ).json()
+    active = client.get(
+        "/api/v1/analysis-batches/active-job",
+        headers=auth_headers,
+        params={"experiment_record_id": record["id"]},
+    )
+    assert active.status_code == 200
+    assert active.json()["job"]["id"] == batch["jobs"][0]["id"]
+
+    canceled = client.post(
+        f"/api/v1/analysis-batches/{batch['id']}/cancel",
+        headers=auth_headers,
+    )
+    assert canceled.status_code == 200
+    assert canceled.json()["status"] == "canceled"
+    assert canceled.json()["jobs"][0]["status"] == "canceled"
+    assert client.get(
+        "/api/v1/analysis-batches/active-job",
+        headers=auth_headers,
+        params={"experiment_record_id": record["id"]},
+    ).json()["job"] is None

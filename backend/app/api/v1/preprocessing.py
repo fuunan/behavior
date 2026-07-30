@@ -22,7 +22,9 @@ from backend.app.schemas.preprocessing import (
     PreviewManifestRequest, SegmentValidationRequest,
     RawAcquisitionCreate, RawAcquisitionUpdate, RawRecordingUpdate,
 )
-from backend.app.services.preprocessing_service import PreprocessingService
+from backend.app.services.preprocessing_service import (
+    PreprocessingService, PreviewGenerationError,
+)
 from backend.app.storage.local import LocalFileStore
 
 router = APIRouter()
@@ -390,6 +392,15 @@ async def preview_manifest(
         return await _service(db).preview_manifest(
             recording_id, sample_interval_sec
         )
+    except PreviewGenerationError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={
+                "code": error.code,
+                "message": error.message,
+                "retryable": error.retryable,
+            },
+        )
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))
 
@@ -407,6 +418,15 @@ async def cut_candidates(
     try:
         return await _service(db).preview_manifest(
             recording_id, request.sample_interval_sec
+        )
+    except PreviewGenerationError as error:
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={
+                "code": error.code,
+                "message": error.message,
+                "retryable": error.retryable,
+            },
         )
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error))

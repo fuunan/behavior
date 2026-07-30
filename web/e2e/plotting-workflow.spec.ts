@@ -43,7 +43,7 @@ async function seedCompletedExperiment() {
     body: JSON.stringify({ name: '绘图浏览器验收' }),
   })
   const mice = []
-  for (let index = 1; index <= 4; index += 1) {
+  for (let index = 1; index <= 12; index += 1) {
     mice.push(await api(`/mice?project_id=${project.id}`, {
       method: 'POST',
       body: JSON.stringify({
@@ -133,8 +133,8 @@ test('researcher creates, edits and exports a figure from analysis results', asy
     .click()
   await expect(page.getByText('批量标定与分析方案')).toBeVisible()
   await page.getByRole('switch', { name: '重新分析已有结果' }).click()
-  await expect(page.getByRole('button', { name: /一键应用至所选 4 条记录/ })).toBeEnabled()
-  await page.getByRole('button', { name: /一键应用至所选 4 条记录/ }).click()
+  await expect(page.getByRole('button', { name: /一键应用至所选 12 条记录/ })).toBeEnabled()
+  await page.getByRole('button', { name: /一键应用至所选 12 条记录/ }).click()
   await expect(page.getByText('本批配置已应用')).toBeVisible()
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: '导出宽表结果' }).click()
@@ -149,16 +149,27 @@ test('researcher creates, edits and exports a figure from analysis results', asy
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
     .filter({ hasText: '绘图浏览器验收' })
     .click()
-  await expect(page.getByText('已选择 4 / 4 只统计就绪小鼠')).toBeVisible()
-  await expect(page.getByRole('row').filter({ hasText: 'FIG-1' })).toBeVisible()
+  await expect(page.getByText('已选择 12 / 12 只统计就绪小鼠')).toBeVisible()
+  await expect(page.getByRole('row', { name: /^FIG-1\s/ })).toBeVisible()
+  await page.getByRole('button', { name: '清空选择' }).click()
+  await expect(page.getByText('已选择 0 / 12 只统计就绪小鼠')).toBeVisible()
+  await page.getByRole('checkbox', { name: '跨页全选筛选结果' }).check()
+  await expect(page.getByText('已选择 12 / 12 只统计就绪小鼠')).toBeVisible()
+  const candidateTable = page.locator('.ant-table-wrapper').filter({
+    has: page.getByRole('row', { name: /^FIG-1\s/ }),
+  })
+  await candidateTable.locator('.ant-pagination-next:not(.ant-pagination-disabled)').click()
+  const laterPageRow = page.getByRole('row', { name: /^FIG-8\s/ })
+  await expect(laterPageRow).toBeVisible()
+  await expect(laterPageRow.getByRole('checkbox')).toBeChecked()
   await page.getByRole('combobox', { name: '按性别筛选' }).click()
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
     .filter({ hasText: '雄性' })
     .click()
   await page.getByRole('button', { name: '仅选择筛选结果' }).click()
-  await expect(page.getByText('已选择 2 / 4 只统计就绪小鼠')).toBeVisible()
+  await expect(page.getByText('已选择 6 / 12 只统计就绪小鼠')).toBeVisible()
   await page.getByRole('button', { name: '选择全部可用小鼠' }).click()
-  await expect(page.getByText('已选择 4 / 4 只统计就绪小鼠')).toBeVisible()
+  await expect(page.getByText('已选择 12 / 12 只统计就绪小鼠')).toBeVisible()
   await page.getByRole('button', { name: '创建统计数据集' }).click()
 
   await expect(page.getByText('科研绘图工作区')).toBeVisible()
@@ -206,7 +217,7 @@ test('researcher creates, edits and exports a figure from analysis results', asy
 
   await page.getByRole('button', { name: '返回数据集列表' }).click()
   await expect(page.getByText('科研绘图', { exact: true })).toBeVisible()
-  const datasetRow = page.getByRole('row').filter({ hasText: 'OF · 4 只小鼠' })
+  const datasetRow = page.getByRole('row').filter({ hasText: 'OF · 12 只小鼠' })
   await datasetRow.getByRole('button', { name: '删除' }).click()
   await page.locator('.ant-popconfirm .ant-btn-primary').click()
   await expect(datasetRow).toHaveCount(0)

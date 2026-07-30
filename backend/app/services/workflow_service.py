@@ -650,6 +650,10 @@ class WorkflowService:
             "video_id": video_id,
             "observation_unit_ids": observation_unit_ids or [],
             "tracking_artifacts": tracking_artifacts,
+            "tracking_contexts": _json_safe(
+                params.get("observation_contexts") or {}
+            ),
+            "run_provenance": _json_safe(params.get("run_provenance") or {}),
             "tracking_parameters": _json_safe(effective_tracking_parameters),
             "analysis_parameters": _json_safe(params),
             "tracking_qc": _json_safe(tracking_qc),

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert, Button, Card, Empty, InputNumber, Space, Spin, Tag, Typography,
 } from 'antd'
 import {
-  DeleteOutlined, PauseOutlined, PlayCircleOutlined, PlusOutlined,
+  DeleteOutlined, PauseOutlined, PlayCircleOutlined, PlusOutlined, ReloadOutlined,
 } from '@ant-design/icons'
 import {
   getRecordingPreviewManifest,
@@ -67,18 +67,27 @@ export default function PreprocessTimeline({
   })
   const trackRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
+  const loadManifest = useCallback(() => {
     setLoading(true)
     setError('')
     setManifest(undefined)
     setTime(0)
     getRecordingPreviewManifest(recording.id)
       .then(next => setManifest(next))
-      .catch((reason: any) => setError(
-        reason?.response?.data?.detail || '无法生成视频时间轴预览',
-      ))
+      .catch((reason: any) => {
+        const detail = reason?.response?.data?.detail
+        setError(
+          typeof detail === 'string'
+            ? detail
+            : detail?.message || '无法生成视频时间轴预览',
+        )
+      })
       .finally(() => setLoading(false))
   }, [recording.id])
+
+  useEffect(() => {
+    loadManifest()
+  }, [loadManifest])
 
   useEffect(() => {
     if (!manifest || !playing) return undefined
@@ -192,7 +201,28 @@ export default function PreprocessTimeline({
       style={{ marginTop: 14 }}
     >
       {loading && <Spin tip="正在分析亮度与运动变化" />}
-      {error && <Alert type="error" showIcon message={error} />}
+      {error && (
+        <Alert
+          type="warning"
+          showIcon
+          message={`时间轴辅助预览不可用：${error}`}
+          description={(
+            <Space direction="vertical" size={6}>
+              <Text>
+                这不会阻止预处理。仍可在下方手工填写技术时间段，或只执行空间切分。
+              </Text>
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                loading={loading}
+                onClick={loadManifest}
+              >
+                重试生成时间轴
+              </Button>
+            </Space>
+          )}
+        />
+      )}
       {manifest && (
         <>
           <div className="preprocess-preview-stage">

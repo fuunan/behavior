@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useState, type ComponentType } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import dayjs from 'dayjs'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   Alert, Button, Card, Col, Descriptions, Empty, Input, InputNumber, message,
-  Radio, Row, Select, Space, Statistic, Steps, Switch, Table, Tag, Typography,
+  Progress, Radio, Row, Select, Space, Statistic, Steps, Switch, Table, Tag, Typography,
   Upload,
 } from 'antd'
 import {
   ArrowLeftOutlined, FolderOpenOutlined, PlayCircleOutlined, SaveOutlined,
-  UploadOutlined,
+  StopOutlined, UploadOutlined,
 } from '@ant-design/icons'
 import BarnesWorkflowPage from './BarnesWorkflowPage'
 import CalibrationEditor from '../components/CalibrationEditor'
@@ -23,10 +23,25 @@ import {
   saveWorkflowCalibration,
   type ParadigmDefinition, type WorkflowImportRow,
 } from '../api/workflows'
+import {
+  cancelAnalysisBatch, createAnalysisBatch, getActiveAnalysisJob,
+  getAnalysisBatch, startAnalysisBatch, type AnalysisJob,
+} from '../api/analysisBatches'
 
 const { Title, Text, Paragraph } = Typography
 const GridCol = Col as ComponentType<any>
 const workflowLabels = ['导入与整理', '装置标定', '分析方案', '轨迹预览', '结果']
+const ANALYSIS_STAGE_LABELS: Record<string, string> = {
+  queued: '等待后台调度',
+  preparing: '准备实验记录',
+  resolving_inputs: '解析已分配视频',
+  tracking: '逐帧追踪',
+  analyzing: '计算行为指标',
+  persisting: '保存结果',
+  completed: '分析完成',
+  canceled: '已终止',
+  failed: '分析失败',
+}
 const METRIC_META: Record<string, { label: string; unit?: string }> = {
   total_dist: { label: '总移动距离', unit: 'cm' },
   velocity: { label: '平均速度', unit: 'cm/s' },
@@ -128,6 +143,7 @@ export default function ExperimentWorkspacePage() {
       )}
       onPlot={() => navigate('/plotting')}
       selectedMouseId={selectedMouseId}
+      experimentRecordId={recordId}
     />
   )
 }
@@ -138,16 +154,20 @@ function GenericWorkspace({
   onBack,
   onPlot,
   selectedMouseId,
+  experimentRecordId,
 }: {
   experiment: Experiment
   definition: ParadigmDefinition
   onBack: () => void
   onPlot: () => void
   selectedMouseId?: number
+  experimentRecordId: number
 }) {
   const [step, setStep] = useState(0)
   const [maxReachableStep, setMaxReachableStep] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [analysisJob, setAnalysisJob] = useState<AnalysisJob>()
+  const handledJobIds = useRef(new Set<number>())
   const [folderPath, setFolderPath] = useState('')
   const [rows, setRows] = useState<WorkflowImportRow[]>([])
   const [experimentMice, setExperimentMice] = useState<Mouse[]>([])
@@ -185,8 +205,10 @@ function GenericWorkspace({
     ),
     background_method: definition.tracking_defaults?.background_method || 'mean',
   })
+  const [forceTrackingRerun, setForceTrackingRerun] = useState(false)
   const [analysis, setAnalysis] = useState<any>()
   const [results, setResults] = useState<any>({ analyses: [], review_events: [] })
+  const [selectedAnalysisId, setSelectedAnalysisId] = useState<string>()
   const [resultSocialSide, setResultSocialSide] = useState<'left' | 'right'>(
     (calibrationConfig.social_side === 'right' ? 'right' : 'left'),
   )
@@ -195,6 +217,16 @@ function GenericWorkspace({
   const subjects = useMemo(
     () => Array.from(new Set(rows.map(row => row.subject_label).filter(Boolean))),
     [rows],
+  )
+  const phaseOptions = useMemo(
+    () => definition.input_contract.slots.map(slot => ({
+      value: slot.key,
+      label: slot.label,
+    })),
+    [definition.input_contract.slots],
+  )
+  const phaseLabel = (phase: string) => (
+    definition.input_contract.slots.find(slot => slot.key === phase)?.label || phase
   )
 
   useEffect(() => {
@@ -206,6 +238,7 @@ function GenericWorkspace({
       ([mice, workflow, workflowResults]) => {
       setExperimentMice(mice)
       setResults(workflowResults)
+      setSelectedAnalysisId(undefined)
       if (workflow.videos?.length) {
         setRows(workflow.videos)
         const labels = Array.from(new Set(
@@ -240,6 +273,80 @@ function GenericWorkspace({
       setExperimentMice([])
     })
   }, [experiment.id])
+
+  useEffect(() => {
+    if (!experimentRecordId) return
+    getActiveAnalysisJob(experimentRecordId)
+      .then(job => {
+        if (job) setAnalysisJob(job)
+      })
+      .catch(() => undefined)
+  }, [experimentRecordId])
+
+  useEffect(() => {
+    if (
+      !analysisJob
+      || !['queued', 'running', 'tracking', 'analyzing'].includes(analysisJob.status)
+    ) return undefined
+    let disposed = false
+    const refresh = async () => {
+      try {
+        const batch = await getAnalysisBatch(analysisJob.batch_id)
+        const nextJob = batch.jobs.find(item => item.id === analysisJob.id)
+        if (!nextJob || disposed) return
+        setAnalysisJob(nextJob)
+      } catch {
+        // 短暂的轮询失败不改变后端任务；下一次轮询会继续恢复状态。
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 750)
+    return () => {
+      disposed = true
+      window.clearInterval(timer)
+    }
+  }, [analysisJob?.id, analysisJob?.batch_id, analysisJob?.status, experiment.id])
+
+  useEffect(() => {
+    if (
+      !analysisJob
+      || !['completed', 'failed', 'canceled'].includes(analysisJob.status)
+      || handledJobIds.current.has(analysisJob.id)
+    ) return
+    let disposed = false
+    if (analysisJob.status === 'completed') {
+      getWorkflowResults(experiment.id).then(nextResults => {
+        if (disposed) return
+        handledJobIds.current.add(analysisJob.id)
+        setResults(nextResults)
+        setAnalysis(nextResults.analyses?.find(
+          (item: any) => String(item.id) === String(analysisJob.analysis_id),
+        ))
+        setSelectedAnalysisId(String(analysisJob.analysis_id || ''))
+        setStep(3)
+        setMaxReachableStep(current => Math.max(current, 4))
+        message.success('后台分析完成')
+      }).catch(() => {
+        if (!disposed) message.error('分析已完成，但结果刷新失败；请重新进入工作台')
+      })
+    } else {
+      handledJobIds.current.add(analysisJob.id)
+      if (analysisJob.status === 'canceled') {
+        message.info('分析已终止，已完成的正式结果不受影响')
+      } else {
+        message.error(analysisJob.error_message || '后台分析失败')
+      }
+    }
+    return () => {
+      disposed = true
+    }
+  }, [
+    analysisJob?.id,
+    analysisJob?.status,
+    analysisJob?.analysis_id,
+    analysisJob?.error_message,
+    experiment.id,
+  ])
 
   const preview = async () => {
     if (!folderPath.trim()) return
@@ -332,16 +439,37 @@ function GenericWorkspace({
     }
     setBusy(true)
     try {
+      if (trackingMode === 'assigned_video') {
+        if (!experimentRecordId) {
+          message.warning('当前入口缺少小鼠实验记录标识，请从小鼠实验数据库重新进入')
+          return
+        }
+        const batch = await createAnalysisBatch({
+          project_id: experiment.project_id,
+          record_ids: [experimentRecordId],
+          name: `${analysisSubject} · ${definition.name}分析`,
+          requested_backend: 'auto',
+          resource_profile: 'balanced',
+          settings_snapshot: {
+            source: 'experiment-workspace',
+            tracking_params: trackingParams,
+            execution_options: {
+              force_tracking_rerun: forceTrackingRerun,
+            },
+          },
+        })
+        const started = await startAnalysisBatch(batch.id)
+        setAnalysisJob(started.jobs[0])
+        message.success('分析已转入后台；切换小鼠或页面不会终止任务')
+        return
+      }
       const data = await analyzeWorkflow(
         experiment.id,
         analysisSubject,
         experimentMouse.id,
         {
-          trackingMode,
-          trackingData: trackingMode === 'uploaded_csv'
-            ? (phased ? phaseTrackingData : trackingData)
-            : undefined,
-          trackingParams: trackingMode === 'assigned_video' ? trackingParams : undefined,
+          trackingMode: 'uploaded_csv',
+          trackingData: phased ? phaseTrackingData : trackingData,
         },
       )
       setAnalysis(data)
@@ -350,6 +478,7 @@ function GenericWorkspace({
       try {
         const nextResults = await getWorkflowResults(experiment.id)
         setResults(nextResults)
+        setSelectedAnalysisId(String(data.id))
       } catch {
         // The review stage can refresh its manifest independently.
       }
@@ -363,6 +492,18 @@ function GenericWorkspace({
       )
     } finally {
       setBusy(false)
+    }
+  }
+
+  const cancelAnalysis = async () => {
+    if (!analysisJob) return
+    try {
+      const batch = await cancelAnalysisBatch(analysisJob.batch_id)
+      const nextJob = batch.jobs.find(item => item.id === analysisJob.id)
+      if (nextJob) setAnalysisJob(nextJob)
+      message.info('已请求终止；追踪会在最近的安全检查点停止')
+    } catch (error: any) {
+      message.error(error?.response?.data?.detail || '无法终止分析任务')
     }
   }
 
@@ -408,13 +549,14 @@ function GenericWorkspace({
       ),
     },
     {
-      title: '阶段',
+      title: '实验阶段（必选）',
       dataIndex: 'phase',
       render: (value: string, row: WorkflowImportRow) => (
         <Select
           value={value}
-          style={{ width: 130 }}
-          options={definition.phases.map(phase => ({ value: phase, label: phase }))}
+          aria-label={`${row.file_name} 实验阶段`}
+          style={{ width: 180 }}
+          options={phaseOptions}
           onChange={phase => setRows(current => current.map(item => (
             item.id === row.id ? { ...item, phase } : item
           )))}
@@ -441,18 +583,33 @@ function GenericWorkspace({
       ))
     : allAnalyses
   const latestAnalysis = analyses[analyses.length - 1]
-  const resultAnalysis = [...analyses].reverse().find(
-    item => ['available', 'accepted'].includes(item.review_status),
+  const latestAvailableAnalysis = [...analyses].reverse().find(
+    (item: any) => ['available', 'accepted'].includes(item.review_status),
   )
+  const displayedAnalysis = analyses.find(
+    (item: any) => String(item.id) === String(selectedAnalysisId),
+  ) || latestAvailableAnalysis || latestAnalysis
+  const resultAnalysis = displayedAnalysis
   const qualityEvents = (results.review_events || []).filter(
     (event: any) => (
-      event.analysis_id === latestAnalysis?.id
+      event.analysis_id === displayedAnalysis?.id
       && ['flagged', 'informational'].includes(event.status)
     ),
   )
   const otherReviews = qualityEvents.filter(
     (event: any) => event.type !== 'trajectory_quality',
   )
+  const trackingExecutionLabel = (item: any) => (
+    item.run_provenance?.tracking_execution === 'full_rerun'
+      ? '完整重跑'
+      : item.run_provenance?.tracking_execution === 'cache_reuse'
+        ? '复用缓存'
+        : item.recalculated_from_analysis_id ? '指标重算' : '历史分析'
+  )
+  const analysisVersionOptions = [...analyses].reverse().map((item: any) => ({
+    value: String(item.id),
+    label: `v${item.analysis_revision || analyses.indexOf(item) + 1} · ${trackingExecutionLabel(item)} · ${item.is_latest_revision === false ? '历史版本' : '当前版本'} · ${item.created_at ? dayjs(item.created_at).format('MM-DD HH:mm:ss') : '未记录时间'}`,
+  }))
   const resultTrajectoryUrl = resultAnalysis
     ? `/api/v1/workflows/experiments/${experiment.id}/analyses/${resultAnalysis.id}/trajectory-preview`
     : ''
@@ -482,6 +639,7 @@ function GenericWorkspace({
       const nextResults = await getWorkflowResults(experiment.id)
       setAnalysis(next)
       setResults(nextResults)
+      setSelectedAnalysisId(String(next.id))
       setCalibrationConfig(current => ({
         ...current,
         social_side: resultSocialSide,
@@ -601,7 +759,9 @@ function GenericWorkspace({
             <GridCol xs={24} lg={9}>
               <Descriptions column={1} size="small" bordered>
                 <Descriptions.Item label="标定范围">整个实验</Descriptions.Item>
-                <Descriptions.Item label="阶段">{definition.phases.join(' / ')}</Descriptions.Item>
+                <Descriptions.Item label="阶段">
+                  {definition.phases.map(phaseLabel).join(' / ')}
+                </Descriptions.Item>
                 <Descriptions.Item label="关键点">{definition.keypoints.join(' / ')}</Descriptions.Item>
                 <Descriptions.Item label="可调整内容">区域、比例尺和实验侧别</Descriptions.Item>
               </Descriptions>
@@ -841,6 +1001,26 @@ function GenericWorkspace({
                     />
                   </GridCol>
                 </Row>
+                <Alert
+                  type={forceTrackingRerun ? 'warning' : 'info'}
+                  showIcon
+                  style={{ marginTop: 16 }}
+                  message={forceTrackingRerun
+                    ? '本次将完全重新追踪，忽略同参数轨迹缓存'
+                    : '默认复用相同参数的已验证轨迹缓存'}
+                  description={forceTrackingRerun
+                    ? '将生成新的轨迹产物和新的分析版本，适用于测试追踪稳定性或排查异常。'
+                    : '修改参数、输入视频或标定后会自动生成新的轨迹；仅重算指标请使用结果页的专用操作。'}
+                  action={(
+                    <Switch
+                      aria-label="完全重新追踪"
+                      checked={forceTrackingRerun}
+                      onChange={setForceTrackingRerun}
+                      checkedChildren="完全重跑"
+                      unCheckedChildren="复用缓存"
+                    />
+                  )}
+                />
               </Card>
             ) : (
               <Card size="small" title="导入外部追踪结果">
@@ -854,7 +1034,7 @@ function GenericWorkspace({
                 {definition.tracking_shape === 'phased'
                   ? definition.phases.map(phase => (
                     <Space key={phase} style={{ display: 'flex', marginBottom: 12 }}>
-                      <Text style={{ width: 100 }}>{phase}</Text>
+                      <Text style={{ width: 140 }}>{phaseLabel(phase)}</Text>
                       <Upload
                         accept=".csv,text/csv"
                         showUploadList={false}
@@ -906,16 +1086,62 @@ function GenericWorkspace({
               <Alert
                 type="info"
                 showIcon
-                message={trackingMode === 'assigned_video' ? '正在自动追踪并计算指标' : '正在计算行为学指标'}
-                description="处理时长取决于视频长度和分辨率，请保持应用运行。"
+                message={trackingMode === 'assigned_video' ? '正在提交后台分析任务' : '正在计算行为学指标'}
+                description={trackingMode === 'assigned_video'
+                  ? '提交成功后可以切换小鼠或页面，任务状态会自动恢复。'
+                  : '外部追踪结果只需计算指标，通常会很快完成。'}
                 style={{ marginTop: 18 }}
+              />
+            )}
+            {analysisJob && (
+              <Alert
+                type={analysisJob.status === 'failed'
+                  ? 'error'
+                  : analysisJob.status === 'canceled' ? 'warning' : 'info'}
+                showIcon
+                style={{ marginTop: 18 }}
+                message={ANALYSIS_STAGE_LABELS[analysisJob.current_stage]
+                  || ANALYSIS_STAGE_LABELS[analysisJob.status]
+                  || '后台分析'}
+                description={(
+                  <Space direction="vertical" style={{ width: '100%' }}>
+                    <Progress
+                      percent={analysisJob.progress}
+                      status={analysisJob.status === 'failed'
+                        ? 'exception'
+                        : analysisJob.status === 'completed' ? 'success' : 'active'}
+                    />
+                    {['queued', 'running', 'tracking', 'analyzing'].includes(
+                      analysisJob.status,
+                    ) && (
+                      <Space wrap>
+                        <Text type="secondary">
+                          任务 #{analysisJob.id} 归属于当前小鼠实验记录；离开此页面后仍会继续。
+                        </Text>
+                        <Button
+                          danger
+                          size="small"
+                          icon={<StopOutlined />}
+                          onClick={cancelAnalysis}
+                        >
+                          终止分析
+                        </Button>
+                      </Space>
+                    )}
+                  </Space>
+                )}
               />
             )}
             <Button
               type="primary"
               icon={<PlayCircleOutlined />}
               loading={busy}
-              disabled={trackingMode === 'assigned_video' && !rows.length}
+              disabled={
+                (trackingMode === 'assigned_video' && !rows.length)
+                || Boolean(analysisJob && ['queued', 'running', 'tracking', 'analyzing'].includes(
+                  analysisJob.status,
+                ))
+              }
               onClick={analyze}
               style={{ marginTop: 18 }}
             >
@@ -934,16 +1160,29 @@ function GenericWorkspace({
             description="播放或拖动时间轴检查轨迹质量。若发现明显异常，可返回调整参数并重新运行；新版本会自动替换当前结果，旧版本保留在审计记录中。"
             style={{ marginBottom: 18 }}
           />
-          {latestAnalysis ? (
+          {displayedAnalysis ? (
             <Row gutter={20}>
               <GridCol xs={24} lg={16}>
-                <Card size="small" title={`${latestAnalysis.subject_label} · 动态轨迹预览`}>
+                <Card
+                  size="small"
+                  title={`${displayedAnalysis.subject_label} · 动态轨迹预览`}
+                  extra={(
+                    <Select
+                      aria-label="查看分析版本"
+                      value={String(displayedAnalysis.id)}
+                      options={analysisVersionOptions}
+                      onChange={value => setSelectedAnalysisId(String(value))}
+                      style={{ minWidth: 250 }}
+                    />
+                  )}
+                >
                   <TrajectoryReviewPlayer
                     experimentId={experiment.id}
-                    analysisId={latestAnalysis.id}
+                    analysisId={displayedAnalysis.id}
                     onCorrectionSaved={async next => {
                       setAnalysis(next)
                       setResults(await getWorkflowResults(experiment.id))
+                      setSelectedAnalysisId(String(next.id))
                       setStep(3)
                       setMaxReachableStep(current => Math.max(current, 4))
                     }}
@@ -954,24 +1193,24 @@ function GenericWorkspace({
                 <Space direction="vertical" size="middle" style={{ width: '100%' }}>
                   <Descriptions column={1} size="small" bordered>
                     <Descriptions.Item label="小鼠">
-                      {latestAnalysis.subject_label}
+                      {displayedAnalysis.subject_label}
                     </Descriptions.Item>
                     <Descriptions.Item label="范式">
                       {definition.name}
                     </Descriptions.Item>
                     <Descriptions.Item label="输入槽位">
-                      {(latestAnalysis.observation_unit_ids || []).length} 个
+                      {(displayedAnalysis.observation_unit_ids || []).length} 个
                     </Descriptions.Item>
                     <Descriptions.Item label="结果状态">
                       <Tag color="green">已保存并可用于绘图</Tag>
                     </Descriptions.Item>
                     <Descriptions.Item label="运行时间">
-                      {latestAnalysis.created_at
-                        ? dayjs(latestAnalysis.created_at).format('YYYY-MM-DD HH:mm:ss')
+                      {displayedAnalysis.created_at
+                        ? dayjs(displayedAnalysis.created_at).format('YYYY-MM-DD HH:mm:ss')
                         : '未记录'}
                     </Descriptions.Item>
                     <Descriptions.Item label="分析版本">
-                      v{latestAnalysis.analysis_revision || analyses.length}
+                      v{displayedAnalysis.analysis_revision || analyses.length}
                     </Descriptions.Item>
                     <Descriptions.Item label="轨迹质控">
                       {otherReviews.length
@@ -1023,7 +1262,18 @@ function GenericWorkspace({
       )}
 
       {step === 4 && (
-        <Card title={`${definition.name}分析结果`}>
+        <Card
+          title={`${definition.name}分析结果`}
+          extra={resultAnalysis && (
+            <Select
+              aria-label="查看分析版本"
+              value={String(resultAnalysis.id)}
+              options={analysisVersionOptions}
+              onChange={value => setSelectedAnalysisId(String(value))}
+              style={{ minWidth: 250 }}
+            />
+          )}
+        >
           {!resultAnalysis ? (
             <Empty description="尚无可用的分析结果" />
           ) : (
@@ -1111,7 +1361,9 @@ function GenericWorkspace({
                       alt="最终分析轨迹图"
                     />
                     <Space wrap style={{ marginTop: 12 }}>
-                      <Tag color="green">当前分析版本</Tag>
+                      <Tag color={resultAnalysis.is_latest_revision === false ? 'orange' : 'green'}>
+                        {resultAnalysis.is_latest_revision === false ? '历史分析版本' : '当前分析版本'}
+                      </Tag>
                       <Tag>
                         运行于 {resultAnalysis.created_at
                           ? dayjs(resultAnalysis.created_at).format('YYYY-MM-DD HH:mm:ss')

@@ -19,7 +19,9 @@ function createTestVideo(filePath: string) {
     'writer=cv2.VideoWriter(sys.argv[1], cv2.VideoWriter_fourcc(*"MJPG"), 10, (640,480))',
     'frame=np.full((480,640,3), 220, dtype=np.uint8)',
     'cv2.rectangle(frame, (70,50), (570,430), (40,40,40), 5)',
-    '[writer.write(frame) for _ in range(5)]',
+    // Keep the source video duration aligned with the 180-row tracking CSV so
+    // the local re-tracking acceptance step exercises real source frames.
+    '[writer.write(cv2.circle(frame.copy(), (120+i%300,240), 18, (10,10,10), -1)) for i in range(180)]',
     'writer.release()',
   ].join(';')
   const result = spawnSync(
@@ -94,7 +96,8 @@ test('OF, NOR, EPM and 3CT use the same complete researcher workflow', async ({ 
   await page.getByRole('button', { name: '添加小鼠' }).click()
   const mouseDialog = page.getByRole('dialog', { name: '添加小鼠' })
   await mouseDialog.getByLabel('小鼠名称').fill('UNIFIED-M01')
-  await page.locator('.ant-modal:visible .ant-btn-primary').click()
+  await mouseDialog.locator('.ant-btn-primary').click()
+  await expect(mouseDialog).not.toBeVisible()
   const mouseRow = page.getByRole('row').filter({ hasText: 'UNIFIED-M01' })
   await mouseRow.getByRole('button', { name: '实验数据与分析' }).click()
 
@@ -150,14 +153,23 @@ test('OF, NOR, EPM and 3CT use the same complete researcher workflow', async ({ 
     await page.getByRole('button', { name: '保存标定并继续' }).click()
 
     await expect(page.getByText('运行推荐分析方案')).toBeVisible()
-    await page.getByText('导入外部追踪结果', { exact: true }).click()
-    const csvInputs = page.locator('input[type="file"][accept*=".csv"]')
-    const expectedInputs = item.code === '3CT' ? 3 : 1
-    await expect(csvInputs).toHaveCount(expectedInputs)
-    for (let index = 0; index < expectedInputs; index += 1) {
-      await csvInputs.nth(index).setInputFiles(trackingCsv)
+    if (item.code === 'OF') {
+      await page.getByRole('button', { name: '开始自动追踪并分析' }).click()
+      await expect(page.getByText('分析已转入后台；切换小鼠或页面不会终止任务')).toBeVisible()
+      await page.goBack()
+      await expect(page.getByRole('heading', { name: '小鼠管理' })).toBeVisible()
+      await page.goForward()
+      await expect(page.getByText('轨迹预览与质量检查')).toBeVisible({ timeout: 30_000 })
+    } else {
+      await page.getByText('导入外部追踪结果', { exact: true }).click()
+      const csvInputs = page.locator('input[type="file"][accept*=".csv"]')
+      const expectedInputs = item.code === '3CT' ? 3 : item.code === 'NOR' ? 2 : 1
+      await expect(csvInputs).toHaveCount(expectedInputs)
+      for (let index = 0; index < expectedInputs; index += 1) {
+        await csvInputs.nth(index).setInputFiles(trackingCsv)
+      }
+      await page.getByRole('button', { name: '使用追踪结果开始分析' }).click()
     }
-    await page.getByRole('button', { name: '使用追踪结果开始分析' }).click()
 
     await expect(page.getByText('轨迹预览与质量检查')).toBeVisible()
     const trajectoryImage = page.getByAltText(/快速视频预览/)
@@ -192,8 +204,49 @@ test('OF, NOR, EPM and 3CT use the same complete researcher workflow', async ({ 
       await page.getByRole('button', { name: '复用轨迹并生成新结果版本' }).click()
       await expect(page.getByText(/v2 · 最新/).first()).toBeVisible()
       await expect(page.getByText('右侧', { exact: true }).first()).toBeVisible()
+      const versionSelect = page.getByRole('combobox', { name: '查看分析版本' })
+      await versionSelect.locator('xpath=ancestor::div[contains(@class, "ant-select")]').first().click()
+      await versionSelect.press('ArrowDown')
+      await versionSelect.press('Enter')
+      await expect(page.getByText('历史分析版本', { exact: true })).toBeVisible()
+      await expect.poll(() => page.getByAltText('最终分析轨迹图').evaluate(
+        node => (node as HTMLImageElement).naturalWidth,
+      )).toBeGreaterThan(0)
     }
     await page.goBack()
     await expect(page.getByRole('heading', { name: '小鼠管理' })).toBeVisible()
   }
+
+  await page.getByRole('menuitem', { name: '批量分析' }).click()
+  await page.getByRole('combobox', { name: '批量分析目标项目' }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: '五范式统一工作台验收' })
+    .click()
+  await page.locator('.ant-select', {
+    has: page.getByRole('combobox', { name: '批量分析实验类型' }),
+  }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: 'OF' })
+    .click()
+  await page.getByRole('switch', { name: '重新分析已有结果' }).click()
+  await expect(page.getByRole('button', {
+    name: /启动后台处理 1 只小鼠 · 1 条记录/,
+  })).toBeEnabled()
+  const directWorkflowRequests: string[] = []
+  page.on('request', request => {
+    if (/\/workflows\/experiments\/\d+\/analyze$/.test(request.url())) {
+      directWorkflowRequests.push(request.url())
+    }
+  })
+  const backgroundStart = page.waitForResponse(
+    response => /\/analysis-batches\/\d+\/start$/.test(response.url())
+      && response.request().method() === 'POST',
+  )
+  await page.getByRole('button', { name: /启动后台处理 1 只小鼠 · 1 条记录/ }).click()
+  expect((await backgroundStart).ok()).toBeTruthy()
+  await expect(page.getByText('批量任务已转入后台；离开页面不会终止分析')).toBeVisible()
+  await expect(page.getByText(/分析完成/).first()).toBeVisible({
+    timeout: 30_000,
+  })
+  expect(directWorkflowRequests).toEqual([])
 })

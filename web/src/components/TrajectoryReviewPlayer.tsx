@@ -19,9 +19,10 @@ import {
 const { Text } = Typography
 
 function timeLabel(value: number) {
-  const safe = Math.max(0, Number(value) || 0)
-  const minutes = Math.floor(safe / 60)
-  const seconds = safe - minutes * 60
+  // Round before splitting minutes, otherwise 599.999… becomes 09:60.0.
+  const tenths = Math.round(Math.max(0, Number(value) || 0) * 10)
+  const minutes = Math.floor(tenths / 600)
+  const seconds = (tenths % 600) / 10
   return `${String(minutes).padStart(2, '0')}:${seconds.toFixed(1).padStart(4, '0')}`
 }
 

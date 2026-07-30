@@ -1,6 +1,7 @@
 """批量分析持久化队列、计算能力与本地调度接口。"""
 import asyncio
 from datetime import datetime, timezone
+import threading
 from typing import Any
 
 import cv2
@@ -17,14 +18,13 @@ from backend.app.models.mouse import Mouse
 from backend.app.models.user import User
 from backend.app.schemas.analysis_batch import AnalysisBatchCreate, AnalysisJobUpdate
 from backend.app.config import get_settings
-from backend.app.api.v1.workflows import (
-    _automatic_tracking_sources, _persist_available_analysis,
-    _resolve_experiment_mouse, _service,
-)
+from backend.app.services.analysis_run_service import AnalysisRunCoordinator
 from backend.app.services.observation_service import ObservationService
 from backend.app.pipeline.gpu_ops import torch_cuda_status
+from backend.app.pipeline.tracker import TrackingCanceled
 
 _RUNNING_BATCHES: dict[int, asyncio.Task] = {}
+_CANCEL_EVENTS: dict[int, threading.Event] = {}
 
 router = APIRouter()
 
@@ -71,7 +71,50 @@ def _batch_payload(batch: AnalysisBatch) -> dict[str, Any]:
     }
 
 
-async def _run_job(db: AsyncSession, job: AnalysisJob) -> None:
+async def _set_job_stage(
+    db: AsyncSession,
+    job: AnalysisJob,
+    stage: str,
+    progress: int,
+) -> None:
+    job.status = stage if stage in {"tracking", "analyzing"} else "running"
+    job.current_stage = stage
+    job.progress = max(job.progress, progress)
+    await db.commit()
+
+
+async def _pump_tracking_progress(
+    job_id: int,
+    progress_state: dict[str, float],
+    finished: asyncio.Event,
+) -> None:
+    while not finished.is_set():
+        async with async_session() as progress_db:
+            job = await progress_db.get(AnalysisJob, job_id)
+            if job is None or job.status == "canceled":
+                return
+            next_progress = 15 + round(
+                max(0.0, min(1.0, progress_state["value"])) * 70
+            )
+            if next_progress > job.progress:
+                job.progress = next_progress
+                job.current_stage = "tracking"
+                await progress_db.commit()
+        try:
+            await asyncio.wait_for(finished.wait(), timeout=0.25)
+        except asyncio.TimeoutError:
+            continue
+
+
+async def _run_job(
+    db: AsyncSession,
+    batch: AnalysisBatch,
+    job: AnalysisJob,
+) -> None:
+    coordinator = AnalysisRunCoordinator(db)
+    cancel_event = _CANCEL_EVENTS.setdefault(job.id, threading.Event())
+    if cancel_event.is_set():
+        raise TrackingCanceled("分析任务已由用户取消")
     cuda_available, _ = torch_cuda_status()
     if (
         job.requested_backend == "cuda_opencv"
@@ -92,43 +135,75 @@ async def _run_job(db: AsyncSession, job: AnalysisJob) -> None:
     if record is None or record.experiment is None or mouse is None:
         raise ValueError("实验记录、实验或小鼠不存在")
     experiment = record.experiment
+    await _set_job_stage(db, job, "preparing", 5)
     observations = ObservationService(db)
     readiness = await observations.readiness(experiment, mouse.id)
     if not readiness["ready"]:
         raise ValueError("实验输入尚未准备完成")
+    if cancel_event.is_set():
+        raise TrackingCanceled("分析任务已由用户取消")
+    await _set_job_stage(db, job, "resolving_inputs", 10)
     requested_backend = (
         "cuda_opencv"
         if job.requested_backend == "cuda_opencv"
         else "cpu_opencv"
     )
-    tracking_csv_path, tracking_csv_paths, params, tracking_params = (
-        await _automatic_tracking_sources(
-            db, experiment, readiness, {"compute_backend": requested_backend}
-        )
+    configured_tracking = dict(
+        (batch.settings_snapshot or {}).get("tracking_params") or {}
     )
+    configured_analysis = dict(
+        (batch.settings_snapshot or {}).get("analysis_params") or {}
+    )
+    force_rerun = bool(
+        ((batch.settings_snapshot or {}).get("execution_options") or {})
+        .get("force_tracking_rerun")
+    )
+    progress_state = {"value": 0.0}
+    tracking_finished = asyncio.Event()
+    progress_task = asyncio.create_task(
+        _pump_tracking_progress(job.id, progress_state, tracking_finished)
+    )
+    await _set_job_stage(db, job, "tracking", 15)
+    try:
+        tracking_csv_path, tracking_csv_paths, params, tracking_params = (
+            await coordinator.automatic_tracking_sources(
+                experiment,
+                readiness,
+                {**configured_tracking, "compute_backend": requested_backend},
+                progress_callback=lambda value: progress_state.__setitem__(
+                    "value", float(value)
+                ),
+                cancel_check=cancel_event.is_set,
+                force_rerun=force_rerun,
+                run_nonce=f"job{job.id}-attempt{job.attempt}" if force_rerun else None,
+            )
+        )
+    finally:
+        tracking_finished.set()
+        await progress_task
+    if cancel_event.is_set():
+        raise TrackingCanceled("分析任务已由用户取消")
+    await _set_job_stage(db, job, "analyzing", 88)
     experiment.status = "running"
     await db.commit()
-    result = await asyncio.to_thread(
-        _service().analyze,
-        experiment.id,
-        experiment.project_id,
-        experiment.paradigm,
-        mouse.mouse_id,
-        mouse.id,
+    result = await coordinator.run_workflow_analysis(
+        experiment,
+        subject_label=mouse.mouse_id,
+        mouse_id=mouse.id,
         tracking_data=None,
         tracking_csv_path=tracking_csv_path,
         tracking_csv_paths=tracking_csv_paths,
         video_id=None,
-        params=params,
+        params={**params, **configured_analysis},
         observation_unit_ids=observations.analysis_unit_ids(readiness),
         tracking_parameters=tracking_params,
+        offload=True,
     )
     if result.get("errors"):
         raise ValueError(str(result["errors"]))
-    manifest = _service().load_manifest(
-        experiment.id, experiment.project_id, experiment.paradigm
-    )
-    await _persist_available_analysis(db, experiment, result)
+    await _set_job_stage(db, job, "persisting", 96)
+    manifest = coordinator.load_manifest(experiment)
+    await coordinator.persist_available_analysis(experiment, result)
     experiment.status = manifest["state"]
     await db.commit()
     job.analysis_id = result.get("id")
@@ -151,11 +226,11 @@ async def _run_batch(batch_id: int) -> None:
                 continue
             job.status = "tracking"
             job.current_stage = "tracking"
-            job.progress = 10
+            job.progress = 0
             job.attempt += 1
             await db.commit()
             try:
-                await _run_job(db, job)
+                await _run_job(db, batch, job)
                 job.status = "completed"
                 job.current_stage = "completed"
                 job.progress = 100
@@ -166,6 +241,14 @@ async def _run_batch(batch_id: int) -> None:
                     "mode": "local-scheduler",
                     **(device_info if gpu_used else {}),
                 }
+            except TrackingCanceled:
+                job_id = job.id
+                await db.rollback()
+                job = await db.get(AnalysisJob, job_id)
+                job.status = "canceled"
+                job.current_stage = "canceled"
+                job.error_code = "USER_CANCELED"
+                job.error_message = "分析任务已由用户取消"
             except Exception as error:
                 job_id = job.id
                 await db.rollback()
@@ -177,6 +260,7 @@ async def _run_batch(batch_id: int) -> None:
                 job.device_info = {"mode": "local-scheduler"}
                 job.error_message = str(error)
             await db.commit()
+            _CANCEL_EVENTS.pop(job.id, None)
         batch = (await db.execute(
             select(AnalysisBatch).options(selectinload(AnalysisBatch.jobs)).where(
                 AnalysisBatch.id == batch_id
@@ -184,7 +268,7 @@ async def _run_batch(batch_id: int) -> None:
         )).scalar_one_or_none()
         if batch is not None:
             statuses = {item.status for item in batch.jobs}
-            batch.status = "completed"
+            batch.status = "canceled" if "canceled" in statuses else "completed"
             batch.completed_at = _now()
             await db.commit()
     _RUNNING_BATCHES.pop(batch_id, None)
@@ -222,6 +306,23 @@ async def capabilities(user: User = Depends(get_current_user)):
     }
 
 
+@router.get("/active-job", summary="读取实验记录当前仍在运行的分析任务")
+async def active_job(
+    experiment_record_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    job = (await db.execute(
+        select(AnalysisJob).where(
+            AnalysisJob.experiment_record_id == experiment_record_id,
+            AnalysisJob.status.in_(
+                ["queued", "running", "tracking", "analyzing"]
+            ),
+        ).order_by(AnalysisJob.id.desc())
+    )).scalars().first()
+    return {"job": _job_payload(job) if job is not None else None}
+
+
 @router.post("", status_code=201, summary="创建持久化批量分析计划")
 async def create_batch(
     request: AnalysisBatchCreate,
@@ -240,6 +341,22 @@ async def create_batch(
     project_ids = {record.experiment.project_id for record in records if record.experiment is not None}
     if project_ids and project_ids != {request.project_id}:
         raise HTTPException(status_code=422, detail="实验记录不属于所选项目")
+    active_record_ids = set((await db.execute(
+        select(AnalysisJob.experiment_record_id).where(
+            AnalysisJob.experiment_record_id.in_(request.record_ids),
+            AnalysisJob.status.in_(
+                ["queued", "running", "tracking", "analyzing"]
+            ),
+        )
+    )).scalars().all())
+    if active_record_ids:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "部分实验记录已有后台分析任务",
+                "experiment_record_ids": sorted(active_record_ids),
+            },
+        )
     batch = AnalysisBatch(
         project_id=request.project_id,
         name=request.name,
@@ -341,11 +458,19 @@ async def cancel_batch(
     if batch is None:
         raise HTTPException(status_code=404, detail="批量分析计划不存在")
     for job in batch.jobs:
-        if job.status in {"queued", "running", "tracking", "analyzing"}:
+        if (
+            job.status in {"queued", "running", "tracking"}
+            and job.current_stage not in {"analyzing", "persisting"}
+        ):
             job.status = "canceled"
             job.current_stage = "canceled"
-    batch.status = "canceled"
-    batch.completed_at = _now()
+            _CANCEL_EVENTS.setdefault(job.id, threading.Event()).set()
+    active_jobs = [
+        job for job in batch.jobs
+        if job.status in {"queued", "running", "tracking", "analyzing"}
+    ]
+    batch.status = "running" if active_jobs else "canceled"
+    batch.completed_at = None if active_jobs else _now()
     await db.flush()
     return _batch_payload(batch)
 
@@ -394,9 +519,6 @@ async def recover_batches() -> None:
                 if experiment is None:
                     continue
                 if experiment.paradigm == "BARNES":
-                    from backend.app.api.v1.barnes import (
-                        _persist_available_barnes_analysis,
-                    )
                     from backend.app.services.barnes_service import BarnesService
                     from backend.app.storage.local import LocalFileStore
 
@@ -406,13 +528,12 @@ async def recover_batches() -> None:
                     manifest = service.enable_nonblocking_results(
                         experiment.id, experiment.project_id
                     )
-                    persist = _persist_available_barnes_analysis
                 else:
-                    service = _service()
+                    coordinator = AnalysisRunCoordinator(db)
+                    service = coordinator.workflow
                     manifest = service.enable_nonblocking_results(
                         experiment.id, experiment.project_id, experiment.paradigm
                     )
-                    persist = _persist_available_analysis
                 analysis = next((
                     item for item in manifest.get("analyses", [])
                     if str(item.get("id")) == str(job.analysis_id)
@@ -424,7 +545,13 @@ async def recover_batches() -> None:
                         and item.get("review_status") in {"available", "accepted"}
                     ), None)
                 if analysis is not None:
-                    await persist(db, experiment, analysis)
+                    await AnalysisRunCoordinator(
+                        db
+                    ).persist_available_analysis(
+                        experiment,
+                        analysis,
+                        require_record=experiment.paradigm == "BARNES",
+                    )
                 job.status = "completed"
                 job.current_stage = "completed"
                 job.progress = 100
@@ -435,11 +562,18 @@ async def recover_batches() -> None:
             await db.commit()
 
         batches = list((await db.execute(
-            select(AnalysisBatch).where(
+            select(AnalysisBatch).options(selectinload(AnalysisBatch.jobs)).where(
                 AnalysisBatch.status.in_(["queued", "running"])
             )
         )).scalars().all())
         for batch in batches:
+            for job in batch.jobs:
+                if job.status in {"running", "tracking", "analyzing"}:
+                    job.status = "queued"
+                    job.current_stage = "queued"
+                    job.progress = 0
+                    job.error_code = "RECOVERED_AFTER_RESTART"
+                    job.error_message = "应用重启后已从安全检查点重新排队"
             batch.status = "queued"
             await db.commit()
             _start_batch(batch.id)

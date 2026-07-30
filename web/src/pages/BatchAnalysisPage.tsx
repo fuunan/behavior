@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ComponentType, type Key } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Alert, Button, Card, Col, Empty, InputNumber, Progress, Row, Select, Space,
+  Alert, Button, Card, Checkbox, Col, Empty, InputNumber, Progress, Row, Select, Space,
   Statistic, Switch, Table, Tag, Typography, message,
 } from 'antd'
 import {
@@ -12,11 +12,13 @@ import { listProjects, type Project } from '../api/projects'
 import { listProjectExperimentRecords } from '../api/experiments'
 import type { MouseExperimentRecord } from '../api/mice'
 import {
-  analyzeWorkflow, applyBatchWorkflowConfiguration, getExperimentReadiness, getWorkflow,
+  applyBatchWorkflowConfiguration, getExperimentReadiness, getWorkflow,
 } from '../api/workflows'
 import { downloadResults } from '../api/pipelines'
 import {
-  createAnalysisBatch, getComputeCapabilities, updateAnalysisJob,
+  cancelAnalysisBatch, createAnalysisBatch, getActiveAnalysisJob,
+  getAnalysisBatch, getComputeCapabilities, retryAnalysisBatch,
+  startAnalysisBatch, type AnalysisBatch,
 } from '../api/analysisBatches'
 
 const GridCol = Col as ComponentType<any>
@@ -67,9 +69,12 @@ export default function BatchAnalysisPage() {
   const [rows, setRows] = useState<BatchRecord[]>([])
   const [paradigm, setParadigm] = useState<string>()
   const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const selectionParadigmRef = useRef<string>()
   const [includeAccepted, setIncludeAccepted] = useState(false)
   const [loading, setLoading] = useState(false)
   const [running, setRunning] = useState(false)
+  const [activeBatchId, setActiveBatchId] = useState<number>()
+  const [latestBatch, setLatestBatch] = useState<AnalysisBatch>()
   const [capabilities, setCapabilities] = useState<{
     cuda_available: boolean
     recommended_backend: 'auto' | 'cpu_opencv' | 'cuda_opencv'
@@ -145,7 +150,31 @@ export default function BatchAnalysisPage() {
           progress: 0,
         }
       })) as BatchRecord[]
-      setRows(checked)
+      const activeJobs = await Promise.all(
+        records.map(record => (
+          getActiveAnalysisJob(record.id).catch(() => null)
+        )),
+      )
+      const activeByRecord = new Map(
+        activeJobs.filter(Boolean).map(job => [job!.experiment_record_id, job!]),
+      )
+      const active = activeJobs.find(Boolean)
+      const withActiveJobs = checked.map(record => {
+        const job = activeByRecord.get(record.id)
+        if (!job) return record
+        return {
+          ...record,
+          preflight: 'running' as const,
+          detail: job.current_stage || '后台分析正在运行',
+          progress: job.progress,
+          analysisId: job.analysis_id || undefined,
+        }
+      })
+      if (active) {
+        setActiveBatchId(active.batch_id)
+        setRunning(true)
+      }
+      setRows(withActiveJobs)
       const nextParadigm = paradigm || checked[0]?.paradigm
       setParadigm(nextParadigm)
       setSelectedIds(Array.from(new Set(
@@ -203,15 +232,28 @@ export default function BatchAnalysisPage() {
     return Array.from(grouped.values())
   }, [visibleRows])
 
+  const selectableSubjectIds = useMemo(
+    () => subjects.filter(item => item.configurableRecords.length > 0).map(item => item.mouse_db_id),
+    [subjects],
+  )
+  const allSelectableSubjectsSelected = selectableSubjectIds.length > 0
+    && selectableSubjectIds.every(id => selectedIds.includes(id))
+  const someSelectableSubjectsSelected = selectableSubjectIds.some(id => selectedIds.includes(id))
+
   useEffect(() => {
     if (!paradigm) return
-    setSelectedIds(Array.from(new Set(
-      rows.filter(item => (
-        item.paradigm === paradigm
-        && ['ready', 'missing_calibration'].includes(item.preflight)
-      ))
-        .map(item => item.mouse_db_id),
-    )))
+    const selectableIds = Array.from(new Set(rows.filter(item => (
+      item.paradigm === paradigm
+      && ['ready', 'missing_calibration'].includes(item.preflight)
+    )).map(item => item.mouse_db_id)))
+    setSelectedIds(current => {
+      if (selectionParadigmRef.current !== paradigm) {
+        selectionParadigmRef.current = paradigm
+        return selectableIds
+      }
+      // Preflight polling must never replace the user's explicit selection.
+      return current.filter(id => selectableIds.includes(id))
+    })
     const paradigmRows = rows.filter(item => item.paradigm === paradigm)
     const calibrated = paradigmRows.find(item => {
       const calibrations = workflowMap[item.experiment_id]?.calibrations || {}
@@ -288,113 +330,136 @@ export default function BatchAnalysisPage() {
   const runBatch = async () => {
     if (!selectedRows.length) return message.warning('没有选中可运行的实验记录')
     setRunning(true)
-    let batch
     try {
-      batch = await createAnalysisBatch({
+      const batch = await createAnalysisBatch({
         project_id: projectId!,
         record_ids: selectedRows.map(item => item.id),
         name: `批量分析 ${new Date().toISOString().slice(0, 10)}`,
         requested_backend: capabilities?.recommended_backend || 'auto',
         resource_profile: 'balanced',
-        settings_snapshot: { source: 'batch-analysis-center', worker_count: 3 },
+        settings_snapshot: {
+          source: 'batch-analysis-center',
+          tracking_params: trackingPlan,
+          analysis_params: {},
+        },
       })
+      setLatestBatch(batch)
+      setActiveBatchId(batch.id)
+      setRows(current => current.map(item => (
+        selectedRows.some(record => record.id === item.id)
+          ? {
+              ...item,
+              preflight: 'running',
+              detail: '已进入后台队列',
+              progress: 0,
+            }
+          : item
+      )))
+      await startAnalysisBatch(batch.id)
+      message.success('批量任务已转入后台；离开页面不会终止分析')
     } catch (error: any) {
       setRunning(false)
+      setActiveBatchId(undefined)
       message.error(error?.response?.data?.detail || '无法创建批量分析计划')
-      return
     }
-    const jobByRecord = new Map(
-      batch.jobs.map(job => [job.experiment_record_id, job]),
-    )
-    let cursor = 0
-    const worker = async () => {
-      while (cursor < selectedRows.length) {
-        const record = selectedRows[cursor]
-        cursor += 1
-        setRows(current => current.map(item => (
-          item.id === record.id
-            ? { ...item, preflight: 'running', detail: '正在自动追踪并计算指标', progress: 35 }
-            : item
-        )))
-        const job = jobByRecord.get(record.id)
-        if (job) {
-          void updateAnalysisJob(batch.id, job.id, {
-            status: 'running',
-            progress: 10,
-            current_stage: 'tracking',
-            actual_backend: 'cpu_opencv',
-            device_info: { mode: 'browser-worker' },
-            fallback_reason: capabilities?.cuda_available
-              ? 'GPU worker尚未启用，当前使用CPU兼容执行'
-              : undefined,
-          })
-        }
-        try {
-          const analysis = await analyzeWorkflow(
-            record.experiment_id,
-            record.mouse_id,
-            record.mouse_db_id,
-            { trackingMode: 'assigned_video', trackingParams: trackingPlan },
-          )
-          setRows(current => current.map(item => (
-            item.id === record.id
-              ? {
-                  ...item,
-                  preflight: 'completed',
-                  detail: '分析完成，结果已保存；可按需查看轨迹',
-                  progress: 100,
-                  analysisId: analysis.id,
-                }
-              : item
-          )))
-          if (job) {
-            void updateAnalysisJob(batch.id, job.id, {
-              status: 'completed',
+  }
+
+  useEffect(() => {
+    if (!activeBatchId) return
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        const batch = await getAnalysisBatch(activeBatchId)
+        if (disposed) return
+        setLatestBatch(batch)
+        const jobByRecord = new Map(
+          batch.jobs.map(job => [job.experiment_record_id, job]),
+        )
+        setRows(current => current.map(record => {
+          const job = jobByRecord.get(record.id)
+          if (!job) return record
+          if (job.status === 'completed') {
+            return {
+              ...record,
+              preflight: 'completed',
+              detail: '分析完成，结果已保存；可按需查看轨迹',
               progress: 100,
-              current_stage: 'completed',
-              actual_backend: 'cpu_opencv',
-              analysis_id: analysis.id,
-              device_info: { mode: 'browser-worker' },
-            })
+              analysisId: job.analysis_id || undefined,
+            }
           }
-        } catch (error: any) {
-          const detail = error?.response?.data?.detail
-          setRows(current => current.map(item => (
-            item.id === record.id
-              ? {
-                  ...item,
-                  preflight: 'failed',
-                  detail: typeof detail === 'string' ? detail : detail?.message || '分析失败',
-                  progress: 100,
-                }
-              : item
-          )))
-          if (job) {
-            const detail = error?.response?.data?.detail
-            void updateAnalysisJob(batch.id, job.id, {
-              status: 'failed',
-              progress: 100,
-              current_stage: 'failed',
-              actual_backend: 'cpu_opencv',
-              error_message: typeof detail === 'string' ? detail : detail?.message || '分析失败',
-            })
+          if (job.status === 'failed' || job.status === 'canceled') {
+            return {
+              ...record,
+              preflight: 'failed',
+              detail: job.status === 'canceled'
+                ? '任务已由用户终止'
+                : job.error_message || '分析失败',
+              progress: job.progress,
+            }
           }
+          return {
+            ...record,
+            preflight: 'running',
+            detail: job.current_stage || '后台分析正在运行',
+            progress: job.progress,
+          }
+        }))
+        const terminal = batch.jobs.every(job => (
+          ['completed', 'failed', 'canceled'].includes(job.status)
+        ))
+        if (terminal) {
+          setRunning(false)
+          setActiveBatchId(undefined)
+          if (batch.jobs.some(job => job.status === 'failed')) {
+            message.warning('批量任务已结束，部分记录失败，可点击重试失败任务')
+          } else if (batch.jobs.some(job => job.status === 'canceled')) {
+            message.info('批量任务已终止')
+          } else {
+            message.success('本批任务已运行完毕；结果已保存并可用于绘图')
+          }
+          return
         }
+      } catch {
+        if (!disposed) message.error('无法读取后台批量任务状态')
       }
+      if (!disposed) timer = setTimeout(poll, 500)
     }
-    await Promise.all(Array.from(
-      { length: Math.min(3, selectedRows.length) },
-      () => worker(),
-    ))
-    setRunning(false)
-    message.success('本批任务已运行完毕；成功结果已保存并可用于绘图')
+    void poll()
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+    }
+  }, [activeBatchId])
+
+  const cancelBatch = async () => {
+    if (!activeBatchId) return
+    try {
+      await cancelAnalysisBatch(activeBatchId)
+      message.info('已提交终止请求，正在等待安全检查点')
+    } catch (error: any) {
+      message.error(error?.response?.data?.detail || '无法终止批量任务')
+    }
+  }
+
+  const retryFailed = async () => {
+    if (!latestBatch) return
+    try {
+      const batch = await retryAnalysisBatch(latestBatch.id)
+      setLatestBatch(batch)
+      setActiveBatchId(batch.id)
+      setRunning(true)
+      message.success('失败任务已重新进入后台队列')
+    } catch (error: any) {
+      message.error(error?.response?.data?.detail || '无法重试失败任务')
+    }
   }
 
   return (
     <div className="batch-analysis-workspace">
       <Title level={4}>批量分析中心</Title>
       <Paragraph type="secondary">
-        选择项目和小鼠实验记录后，系统按每个范式的推荐参数并行追踪和分析。
+        选择项目和小鼠实验记录后，系统按每个范式的推荐参数提交后台追踪和分析。
         分析成功后结果会立即保存；轨迹预览用于质量检查，不阻断批量处理和绘图。
       </Paragraph>
       <Card style={{ marginBottom: 16 }}>
@@ -568,6 +633,14 @@ export default function BatchAnalysisPage() {
           extra={(
             <Space wrap>
               <Button
+                onClick={() => setSelectedIds(subjects
+                  .filter(item => item.configurableRecords.length > 0)
+                  .map(item => item.mouse_db_id))}
+              >
+                选择全部可运行小鼠
+              </Button>
+              <Button onClick={() => setSelectedIds([])}>清空选择</Button>
+              <Button
                 icon={<DownloadOutlined />}
                 disabled={!selectedIds.length}
                 onClick={() => exportBatchResults('wide')}
@@ -588,8 +661,16 @@ export default function BatchAnalysisPage() {
                 disabled={!selectedRows.length}
                 onClick={runBatch}
               >
-                一键并行处理 {selectedIds.length} 只小鼠 · {selectedRows.length} 条记录
+                启动后台处理 {selectedIds.length} 只小鼠 · {selectedRows.length} 条记录
               </Button>
+              {activeBatchId && (
+                <Button danger onClick={cancelBatch}>
+                  终止本批任务
+                </Button>
+              )}
+              {!activeBatchId && latestBatch?.jobs.some(job => job.status === 'failed') && (
+                <Button onClick={retryFailed}>重试失败任务</Button>
+              )}
             </Space>
           )}
         >
@@ -597,7 +678,7 @@ export default function BatchAnalysisPage() {
             type="info"
             showIcon
             message="默认自动勾选所有输入完整、标定完整且没有正式结果的记录"
-            description="当前 CPU 指标计算最多并行 3 条；同一记录不会在本批次重复提交。GPU 后端接入后仍使用同一入口。"
+            description="任务由后台持久化队列顺序执行；离开页面不会终止，同一记录不会重复提交。未来并行 Worker 仍使用同一入口。"
             style={{ marginBottom: 14 }}
           />
           <Table
@@ -607,8 +688,24 @@ export default function BatchAnalysisPage() {
             pagination={{ pageSize: 15 }}
             rowSelection={{
               selectedRowKeys: selectedIds,
+              preserveSelectedRowKeys: true,
               getCheckboxProps: (item: BatchSubject) => ({ disabled: item.configurableRecords.length === 0 }),
-              onChange: (keys: Key[]) => setSelectedIds(keys.map(Number)),
+              // Ant Design's built-in header action only receives the current
+              // page. This checkbox intentionally owns the whole result set.
+              columnTitle: (
+                <Checkbox
+                  aria-label="跨页全选可运行小鼠"
+                  title="选择全部可运行小鼠（跨分页）"
+                  checked={allSelectableSubjectsSelected}
+                  indeterminate={!allSelectableSubjectsSelected && someSelectableSubjectsSelected}
+                  onChange={event => setSelectedIds(event.target.checked ? selectableSubjectIds : [])}
+                />
+              ),
+              onSelect: (item: BatchSubject, selected: boolean) => setSelectedIds(current => (
+                selected
+                  ? Array.from(new Set([...current, item.mouse_db_id]))
+                  : current.filter(id => id !== item.mouse_db_id)
+              )),
             }}
           >
             <Table.Column title="小鼠" dataIndex="mouse_id" />
@@ -632,7 +729,15 @@ export default function BatchAnalysisPage() {
                   <Tag color={item.readyRecords.length ? 'green' : 'default'}>
                     {item.readyRecords.length ? `${item.readyRecords.length} 条可运行` : '当前无需运行'}
                   </Tag>
-                  {item.records.some(record => record.preflight === 'running') && <Progress percent={35} size="small" status="active" />}
+                  {item.records.some(record => record.preflight === 'running') && (
+                    <Progress
+                      percent={Math.max(
+                        ...item.records.map(record => record.progress || 0),
+                      )}
+                      size="small"
+                      status="active"
+                    />
+                  )}
                 </Space>
               )}
             />

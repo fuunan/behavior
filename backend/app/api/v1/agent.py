@@ -31,6 +31,7 @@ from backend.app.schemas.preprocessing import (
     AssetAssignmentCreate, PreprocessOperation, RawAcquisitionCreate,
 )
 from backend.app.services.barnes_service import BarnesService
+from backend.app.services.analysis_run_service import AnalysisRunCoordinator
 from backend.app.services.plotting_service import PlottingService
 from backend.app.services.preprocessing_service import PreprocessingService
 from backend.app.services.observation_service import ObservationService
@@ -1024,13 +1025,15 @@ async def _call_tool(
     }:
         experiment = await _get_experiment(db, int(arguments["experiment_id"]))
         workflow = _workflow_service()
+        coordinator = AnalysisRunCoordinator(db, workflow)
         if name == "behaviorapp.get_workflow":
             manifest = workflow.enable_nonblocking_results(
                 experiment.id, experiment.project_id, experiment.paradigm
             )
-            from backend.app.api.v1.workflows import _persist_available_analysis
             for analysis in manifest.get("analyses", []):
-                await _persist_available_analysis(db, experiment, analysis)
+                await coordinator.persist_available_analysis(
+                    experiment, analysis
+                )
             experiment.status = manifest["state"]
             return _text_result(manifest)
         if name == "behaviorapp.set_calibration":
@@ -1071,10 +1074,9 @@ async def _call_tool(
                 None,
             )
             if analysis is not None:
-                from backend.app.api.v1.workflows import (
-                    _persist_available_analysis,
+                await coordinator.persist_available_analysis(
+                    experiment, analysis
                 )
-                await _persist_available_analysis(db, experiment, analysis)
             experiment.status = resolved["state"]
             return _text_result(resolved)
         observation_unit_ids: list[int] = []
@@ -1111,26 +1113,20 @@ async def _call_tool(
                 ready, video_id=arguments.get("video_id")
             )
             if automatic:
-                from backend.app.api.v1.workflows import (
-                    _automatic_tracking_sources,
-                )
                 (
                     tracking_csv_path,
                     tracking_csv_paths,
                     derived_params,
                     effective_tracking_params,
-                ) = await _automatic_tracking_sources(
-                    db,
+                ) = await coordinator.automatic_tracking_sources(
                     experiment,
                     ready,
                     arguments.get("tracking_params") or {},
                 )
                 analysis_params = {**derived_params, **analysis_params}
-        analysis = workflow.analyze(
-            experiment.id,
-            experiment.project_id,
-            experiment.paradigm,
-            str(arguments["subject_label"]),
+        analysis = await coordinator.run_workflow_analysis(
+            experiment,
+            subject_label=str(arguments["subject_label"]),
             mouse_id=int(mouse_id) if mouse_id is not None else None,
             tracking_data=tracking_data,
             tracking_csv_path=tracking_csv_path,
@@ -1140,12 +1136,11 @@ async def _call_tool(
             observation_unit_ids=observation_unit_ids,
             tracking_parameters=effective_tracking_params,
         )
-        manifest = workflow.load_manifest(
-            experiment.id, experiment.project_id, experiment.paradigm
-        )
+        manifest = coordinator.load_manifest(experiment)
         if not analysis.get("errors"):
-            from backend.app.api.v1.workflows import _persist_available_analysis
-            await _persist_available_analysis(db, experiment, analysis)
+            await coordinator.persist_available_analysis(
+                experiment, analysis
+            )
         experiment.status = manifest["state"]
         return _text_result(analysis)
     if name == "behaviorapp.get_barnes_workflow":
@@ -1194,10 +1189,11 @@ async def _call_tool(
             observation_unit_ids=observation_unit_ids,
         )
         if not result.get("errors"):
-            from backend.app.api.v1.barnes import (
-                _persist_available_barnes_analysis,
+            await AnalysisRunCoordinator(db).persist_available_analysis(
+                experiment,
+                result,
+                require_record=True,
             )
-            await _persist_available_barnes_analysis(db, experiment, result)
             experiment.status = "completed"
         return _text_result(result)
     if name == "behaviorapp.resolve_barnes_review":

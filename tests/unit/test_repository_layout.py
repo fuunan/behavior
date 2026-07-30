@@ -63,3 +63,17 @@ def test_archives_and_server_deployment_are_explicitly_isolated():
     assert (ROOT / "legacy" / "prototypes" / "ux-preview").is_dir()
     assert (ROOT / "deploy" / "server" / "docker-compose.yml").is_file()
 
+
+def test_analysis_adapters_depend_on_application_service_not_api_routes():
+    coordinator = (
+        ROOT / "backend" / "app" / "services" / "analysis_run_service.py"
+    )
+    assert coordinator.is_file()
+    for relative_path in (
+        "backend/app/api/v1/analysis_batches.py",
+        "backend/app/api/v1/agent.py",
+    ):
+        source = (ROOT / relative_path).read_text(encoding="utf-8")
+        assert "AnalysisRunCoordinator" in source
+        assert "from backend.app.api.v1.workflows import" not in source
+        assert "from backend.app.api.v1.barnes import" not in source

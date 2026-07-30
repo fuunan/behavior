@@ -120,14 +120,11 @@ PARADIGM_REGISTRY: dict[str, dict[str, Any]] = {
             "record_scope": "mouse_experiment_record",
             "readiness_rule": "all_required_slots",
             "slots": [
-                _slot(
-                    "familiarization", "熟悉阶段",
-                    required=False, min_assets=0,
-                ),
+                _slot("familiarization", "熟悉阶段"),
                 _slot("test", "新旧物体测试阶段"),
             ],
         },
-        "tracking_shape": "single",
+        "tracking_shape": "phased",
         "tracking_defaults": _tracking_defaults(),
         "tracking_qc_defaults": _tracking_qc_defaults(),
         "keypoints": ["nose", "centroid"],

@@ -924,7 +924,7 @@ export default function PreprocessingPage() {
                   dataSource={outputs}
                   rowKey="id"
                   pagination={{ pageSize: 20, showSizeChanger: true }}
-                  scroll={{ x: 1380 }}
+                  scroll={{ x: 1720 }}
                 >
                   <Table.Column
                     title="预览"
@@ -1078,7 +1078,7 @@ export default function PreprocessingPage() {
                     }}
                   />
                   <Table.Column
-                    title="实验槽位"
+                    title="实验阶段 / 输入槽位（必选）"
                     width={190}
                     render={(_: unknown, item: PreprocessOutput) => {
                       const assignment = assignments[item.id]

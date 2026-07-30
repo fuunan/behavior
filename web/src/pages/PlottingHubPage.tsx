@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type Key } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Alert, Button, Card, Empty, Input, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd'
+import { Alert, Button, Card, Checkbox, Empty, Input, Popconfirm, Select, Space, Table, Tag, Typography, message } from 'antd'
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
 import {
   createCuratedResultDataset, deleteResultDataset, exportCuratedResultTable, listResultDatasets,
@@ -33,6 +33,7 @@ export default function PlottingHubPage() {
   const [readinessFilter, setReadinessFilter] = useState<'all' | 'ready' | 'pending'>('all')
   const [datasetName, setDatasetName] = useState('')
   const [creating, setCreating] = useState(false)
+  const selectionScopeRef = useRef('')
 
   useEffect(() => {
     Promise.all([listProjects(), listParadigms()])
@@ -86,7 +87,14 @@ export default function PlottingHubPage() {
         entries.filter(([, group]) => group?.selection.status === 'ready').map(([id]) => id),
       )
       // 项目/实验类型改变时，默认纳入当前全部统计就绪小鼠。
-      setMouseIds(Array.from(readyIds))
+      const scopeKey = `${projectId}:${paradigm}`
+      setMouseIds(current => {
+        if (selectionScopeRef.current !== scopeKey) {
+          selectionScopeRef.current = scopeKey
+          return Array.from(readyIds)
+        }
+        return current.filter(id => readyIds.has(id))
+      })
     }).catch(() => message.error('加载小鼠统计就绪状态失败'))
       .finally(() => setCandidateLoading(false))
   }, [records, paradigm, projectId])
@@ -117,6 +125,9 @@ export default function PlottingHubPage() {
   const filteredReadyIds = filteredCandidates
     .filter(mouse => mouse.curation?.selection.status === 'ready')
     .map(mouse => mouse.id)
+  const allFilteredReadySelected = filteredReadyIds.length > 0
+    && filteredReadyIds.every(id => mouseIds.includes(id))
+  const someFilteredReadySelected = filteredReadyIds.some(id => mouseIds.includes(id))
 
   const resetScope = () => {
     setProjectId(undefined)
@@ -289,7 +300,22 @@ export default function PlottingHubPage() {
                 getCheckboxProps: (mouse: (typeof candidates)[number]) => ({
                   disabled: mouse.curation?.selection.status !== 'ready',
                 }),
-                onChange: (keys: Key[]) => setMouseIds(keys.map(Number)),
+                // The component's default header action is page-local. Keep
+                // selection in application state across filters and pages.
+                columnTitle: (
+                  <Checkbox
+                    aria-label="跨页全选筛选结果"
+                    title="选择当前筛选下的全部统计就绪小鼠（跨分页）"
+                    checked={allFilteredReadySelected}
+                    indeterminate={!allFilteredReadySelected && someFilteredReadySelected}
+                    onChange={event => setMouseIds(event.target.checked ? filteredReadyIds : [])}
+                  />
+                ),
+                onSelect: (mouse: (typeof candidates)[number], selected: boolean) => setMouseIds(current => (
+                  selected
+                    ? Array.from(new Set([...current, mouse.id]))
+                    : current.filter(id => id !== mouse.id)
+                )),
               }}
               locale={{ emptyText: '该项目中没有这种实验记录' }}
               style={{ marginBottom: 16 }}

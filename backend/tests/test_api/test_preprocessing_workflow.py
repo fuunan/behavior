@@ -315,6 +315,18 @@ def test_multimouse_recording_preprocess_then_assign(
     assert review_frame.headers["x-behaviorapp-analysis-id"] == first_analysis["id"]
     assert review_frame.content.startswith(b"\xff\xd8")
 
+    # External tracking can outlast a short preview video. Dynamic review must
+    # clamp to the final readable video frame instead of returning a broken
+    # image while the already-persisted trajectory remains reviewable.
+    late_review_frame = client.get(
+        f"/api/v1/workflows/experiments/{experiment['id']}/analyses/"
+        f"{heatmap_analysis['id']}/review-frame",
+        headers=auth_headers,
+        params={"phase": "test", "at_sec": 5.9},
+    )
+    assert late_review_frame.status_code == 200, late_review_frame.text
+    assert late_review_frame.content.startswith(b"\xff\xd8")
+
     heatmap = client.get(
         f"/api/v1/workflows/experiments/{experiment['id']}/analyses/"
         f"{heatmap_analysis['id']}/heatmap",
@@ -717,7 +729,8 @@ def test_five_paradigms_publish_explicit_mouse_input_contracts(
     assert [slot["key"] for slot in contracts["NOR"]["slots"]] == [
         "familiarization", "test"
     ]
-    assert contracts["NOR"]["slots"][0]["required"] is False
+    assert all(slot["required"] for slot in contracts["NOR"]["slots"])
+    assert all(slot["min_assets"] == 1 for slot in contracts["NOR"]["slots"])
     assert [slot["key"] for slot in contracts["3CT"]["slots"]] == [
         "phase1", "phase2", "phase3"
     ]
@@ -727,6 +740,121 @@ def test_five_paradigms_publish_explicit_mouse_input_contracts(
     assert training["dimensions"] == ["session_number", "trial_number"]
     assert probe["key"] == "probe"
     assert probe["required"] is False
+
+
+def test_nor_requires_user_assignment_to_both_experiment_phases(
+    client, auth_headers, tmp_path
+):
+    suffix = uuid.uuid4().hex[:8]
+    project = client.post(
+        "/api/v1/projects",
+        headers=auth_headers,
+        json={"name": f"NOR 双阶段-{suffix}"},
+    ).json()
+    mouse = client.post(
+        f"/api/v1/mice?project_id={project['id']}",
+        headers=auth_headers,
+        json={"mouse_id": f"NOR-{suffix}", "genotype": "WT"},
+    ).json()
+    experiment = client.post(
+        f"/api/v1/experiments?project_id={project['id']}",
+        headers=auth_headers,
+        json={
+            "name": f"NOR 双阶段实验-{suffix}",
+            "paradigm": "NOR",
+            "mouse_ids": [mouse["id"]],
+        },
+    ).json()
+    source = tmp_path / "nor-two-phases.avi"
+    _synthetic_quadrant_video(source)
+    recording = client.post(
+        "/api/v1/preprocessing/recordings/register",
+        headers=auth_headers,
+        json={"project_id": project["id"], "paths": [str(source)]},
+    ).json()[0]
+    recipe = client.post(
+        "/api/v1/preprocessing/recipes",
+        headers=auth_headers,
+        json={
+            "project_id": project["id"],
+            "name": "生成两个人工确认的技术子单元",
+            "materialize": False,
+            "operations": [{"type": "grid_split", "rows": 1, "cols": 2}],
+        },
+    ).json()
+    outputs = client.post(
+        "/api/v1/preprocessing/runs",
+        headers=auth_headers,
+        json={"recording_id": recording["id"], "recipe_id": recipe["id"]},
+    ).json()["outputs"]
+    readiness_url = (
+        f"/api/v1/workflows/experiments/{experiment['id']}"
+        f"/mice/{mouse['id']}/readiness"
+    )
+    initial = client.get(readiness_url, headers=auth_headers).json()
+    assert {
+        item["slot_key"] for item in initial["missing_slots"]
+    } == {"familiarization", "test"}
+
+    for output, slot_key in zip(outputs, ["familiarization", "test"]):
+        assigned = client.post(
+            "/api/v1/preprocessing/assignments",
+            headers=auth_headers,
+            json={
+                "output_id": output["id"],
+                "experiment_id": experiment["id"],
+                "mouse_id": mouse["id"],
+                "role": "focal",
+                "slot_key": slot_key,
+                "assignment_note": "研究者查看画面后确认 NOR 阶段",
+            },
+        )
+        assert assigned.status_code == 200, assigned.text
+        readiness = client.get(readiness_url, headers=auth_headers).json()
+        if slot_key == "familiarization":
+            assert readiness["ready"] is False
+            assert [
+                item["slot_key"] for item in readiness["missing_slots"]
+            ] == ["test"]
+
+    ready = client.get(readiness_url, headers=auth_headers).json()
+    assert ready["ready"] is True
+    assert set(ready["resolved_assets"]) == {"familiarization", "test"}
+    assert {
+        item["slot_key"] for item in ready["observation_units"]
+    } == {"familiarization", "test"}
+
+
+def test_preview_manifest_returns_stable_diagnostic_when_video_cannot_open(
+    client, auth_headers, tmp_path
+):
+    project, _, _ = _project_experiment_and_mice(client, auth_headers)
+    source = tmp_path / "preview-codec-failure.avi"
+    _synthetic_quadrant_video(source)
+    recording = client.post(
+        "/api/v1/preprocessing/recordings/register",
+        headers=auth_headers,
+        json={"project_id": project["id"], "paths": [str(source)]},
+    ).json()[0]
+    source.write_bytes(b"not-a-decodable-video")
+
+    response = client.get(
+        f"/api/v1/preprocessing/recordings/{recording['id']}/preview-manifest",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"] == {
+        "code": "VIDEO_OPEN_FAILED",
+        "message": "无法打开视频。请检查文件是否仍存在，以及本机是否支持该视频编码。",
+        "retryable": True,
+    }
+    missing_record = client.get(
+        "/api/v1/preprocessing/recordings/999999999/preview-manifest",
+        headers=auth_headers,
+    )
+    assert missing_record.status_code == 404
+    assert missing_record.json()["detail"]["code"] == "RECORDING_NOT_FOUND"
 
 
 def test_virtual_roi_output_keeps_source_immutable(client, auth_headers, tmp_path):

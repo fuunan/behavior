@@ -25,6 +25,10 @@ class DesktopApp(QMainWindow):
         "folder_upload_v1",
         "graphical_calibration_frame_v1",
         "assigned_video_tracking_v1",
+        # R2-A writes per-phase provenance.  An API without this capability
+        # can render the current UI but cannot correctly resolve multi-phase
+        # review videos, so it must not be reused by a newer desktop shell.
+        "analysis_provenance_v1",
     }
 
     def __init__(self, api_url: str = "http://127.0.0.1:8000"):

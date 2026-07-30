@@ -21,6 +21,7 @@ from backend.app.schemas.barnes import (
     BarnesReviewResolveRequest,
 )
 from backend.app.services.barnes_service import BarnesService
+from backend.app.services.analysis_run_service import AnalysisRunCoordinator
 from backend.app.services.observation_service import ObservationService
 from backend.app.services.workflow_service import WorkflowService
 from backend.app.storage.local import LocalFileStore
@@ -42,64 +43,6 @@ async def _require_barnes(db: AsyncSession, experiment_id: int) -> Experiment:
     return experiment
 
 
-async def _persist_available_barnes_analysis(
-    db: AsyncSession,
-    experiment: Experiment,
-    analysis: dict,
-) -> bool:
-    if analysis.get("review_status") not in {"available", "accepted"}:
-        return False
-    mouse_id = analysis.get("mouse_id")
-    if mouse_id is None:
-        return False
-    membership = (
-        await db.execute(
-            select(ExperimentMouse).where(
-                ExperimentMouse.experiment_id == experiment.id,
-                ExperimentMouse.mouse_id == int(mouse_id),
-            )
-        )
-    ).scalar_one_or_none()
-    if membership is None:
-        raise ValueError("可用 Barnes 分析找不到对应的逐鼠实验记录")
-    existing = list(
-        (
-            await db.execute(
-                select(DatabaseAnalysisResult).where(
-                    DatabaseAnalysisResult.experiment_record_id == membership.id
-                )
-            )
-        ).scalars().all()
-    )
-    workflow_analysis_id = str(analysis["id"])
-    if any(
-        str((item.indicators or {}).get("__workflow_analysis_id") or "")
-        == workflow_analysis_id
-        for item in existing
-    ):
-        return False
-    revision = max(
-        (int(item.analysis_revision or 0) for item in existing),
-        default=0,
-    ) + 1
-    db.add(DatabaseAnalysisResult(
-        experiment_id=experiment.id,
-        mouse_id=int(mouse_id),
-        experiment_record_id=membership.id,
-        paradigm="BARNES",
-        observation_unit_ids=analysis.get("observation_unit_ids") or [],
-        analysis_revision=revision,
-        indicators={
-            "__workflow_analysis_id": workflow_analysis_id,
-            "__workflow_video_id": analysis.get("video_id"),
-            **(analysis.get("indicators") or {}),
-        },
-    ))
-    membership.status = "analyzed"
-    await db.flush()
-    return True
-
-
 @router.get("/experiments/{experiment_id}", summary="获取 Barnes 工作流状态")
 async def get_workflow(
     experiment_id: int,
@@ -112,7 +55,11 @@ async def get_workflow(
         experiment_id, experiment.project_id
     )
     for analysis in manifest.get("analyses", []):
-        await _persist_available_barnes_analysis(db, experiment, analysis)
+        await AnalysisRunCoordinator(db).persist_available_analysis(
+            experiment,
+            analysis,
+            require_record=True,
+        )
     persisted = list((await db.execute(
         select(DatabaseAnalysisResult)
         .where(DatabaseAnalysisResult.experiment_id == experiment.id)
@@ -298,7 +245,11 @@ async def analyze(
         )
         if result.get("errors"):
             raise HTTPException(status_code=422, detail=result["errors"])
-        await _persist_available_barnes_analysis(db, experiment, result)
+        await AnalysisRunCoordinator(db).persist_available_analysis(
+            experiment,
+            result,
+            require_record=True,
+        )
         experiment.status = "completed"
         if mouse is not None:
             membership = await db.execute(
@@ -337,7 +288,11 @@ async def resolve_review(
             None,
         )
         if analysis is not None:
-            await _persist_available_barnes_analysis(db, experiment, analysis)
+            await AnalysisRunCoordinator(db).persist_available_analysis(
+                experiment,
+                analysis,
+                require_record=True,
+            )
         experiment.status = "completed"
         await db.commit()
         return event
@@ -360,7 +315,11 @@ async def get_results(
         experiment_id, experiment.project_id
     )
     for analysis in manifest.get("analyses", []):
-        await _persist_available_barnes_analysis(db, experiment, analysis)
+        await AnalysisRunCoordinator(db).persist_available_analysis(
+            experiment,
+            analysis,
+            require_record=True,
+        )
     persisted = list((await db.execute(
         select(DatabaseAnalysisResult)
         .where(DatabaseAnalysisResult.experiment_id == experiment.id)

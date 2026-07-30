@@ -87,6 +87,7 @@ Windows 单机版无需登录；服务自动使用本机研究者身份。服务
                 "video_subunit_identity_v1",
                 "graphical_calibration_frame_v1",
                 "assigned_video_tracking_v1",
+                "analysis_provenance_v1",
                 "project_relative_raw_library_v1",
                 "confirmed_acquisition_assignment_v1",
             ],

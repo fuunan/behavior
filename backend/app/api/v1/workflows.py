@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,12 +18,8 @@ from backend.app.models.base import get_db
 from backend.app.models.experiment import AnalysisResult as DatabaseAnalysisResult
 from backend.app.models.experiment import Experiment, ExperimentMouse, ObservationUnit
 from backend.app.models.mouse import Mouse
-from backend.app.models.preprocessing import (
-    AssetAssignment, PreprocessOutput, RawRecording,
-)
 from backend.app.models.user import User
 from backend.app.pipeline.tracker import (
-    TRACKER_ALGORITHM_VERSION,
     track_one_mouse,
 )
 from backend.app.paradigms import get_paradigm_definition, list_paradigm_definitions
@@ -40,10 +34,13 @@ from backend.app.schemas.workflow import (
     TrajectoryCorrectionRequest,
 )
 from backend.app.services.workflow_service import WorkflowService
-from backend.app.services.preprocessing_service import (
-    PreprocessingService, _materialize_video, _preview_frame,
-)
+from backend.app.services.analysis_run_service import AnalysisRunCoordinator
+from backend.app.services.preprocessing_service import _materialize_video
 from backend.app.services.observation_service import ObservationService
+from backend.app.services.media_resolution_service import (
+    AssignedMediaResolver,
+    CalibrationFrameResolver,
+)
 from backend.app.storage.local import LocalFileStore
 from backend.app.pipeline.gpu_ops import torch_cuda_status
 
@@ -52,6 +49,15 @@ router = APIRouter()
 
 def _service() -> WorkflowService:
     return WorkflowService(LocalFileStore(get_settings().file_storage_root))
+
+
+def _media_resolver(db: AsyncSession) -> AssignedMediaResolver:
+    settings = get_settings()
+    return AssignedMediaResolver(
+        db,
+        LocalFileStore(settings.file_storage_root),
+        settings.raw_library_root,
+    )
 
 
 def _analysis_manifest(experiment: Experiment) -> dict:
@@ -91,97 +97,12 @@ async def _analysis_video_source(
     db: AsyncSession,
 ) -> tuple[Path, dict, dict]:
     """Resolve the exact assigned video consumed by an analysis phase."""
-    unit_ids = [int(item) for item in analysis.get("observation_unit_ids") or []]
-    units = [
-        unit for unit_id in unit_ids
-        if (unit := await db.get(ObservationUnit, unit_id)) is not None
-    ]
-    observation_context = next(
-        (
-            item.get("context") or {}
-            for item in analysis.get("observation_results") or []
-            if str((item.get("context") or {}).get("observation_key")) == str(phase)
-        ),
-        {},
+    resolved = await _media_resolver(db).resolve_analysis_phase(
+        analysis,
+        phase,
+        manifest,
     )
-    context_unit_id = observation_context.get("observation_unit_id")
-    unit = next(
-        (
-            item for item in units
-            if context_unit_id is not None and item.id == int(context_unit_id)
-        ),
-        None,
-    )
-    if unit is None:
-        unit = next((item for item in units if item.slot_key == phase), None)
-    if unit is None and len(units) == 1:
-        unit = units[0]
-    if unit is None and phase == "test" and units:
-        unit = units[0]
-
-    if unit is not None and unit.preprocess_output_id is not None:
-        output = await db.get(PreprocessOutput, int(unit.preprocess_output_id))
-        if output is not None:
-            if output.is_virtual:
-                recording = await db.get(RawRecording, output.recording_id)
-                if recording is None:
-                    raise ValueError("轨迹对应的原始录像不存在")
-                preprocessing = PreprocessingService(
-                    db,
-                    LocalFileStore(get_settings().file_storage_root),
-                    get_settings().raw_library_root,
-                )
-                path = preprocessing.recording_path(recording)
-                return (
-                    path,
-                    output.transformation or {},
-                    output.media_info or recording.media_info or {},
-                )
-            return Path(output.file_path), {}, output.media_info or {}
-
-    videos = manifest.get("videos") or []
-    source_ref = str(unit.source_ref) if unit is not None else ""
-    video_id = str(analysis.get("video_id") or "")
-    video = next(
-        (
-            item for item in videos
-            if str(item.get("id") or "") in {source_ref, video_id}
-        ),
-        None,
-    )
-    if video is None:
-        video = next(
-            (
-                item for item in videos
-                if str(item.get("phase") or "") == str(phase)
-                and str(
-                    item.get("subject_label")
-                    or item.get("mouse_label")
-                    or ""
-                )
-                in {
-                    str(analysis.get("subject_label") or ""),
-                    str(analysis.get("mouse_label") or ""),
-                }
-            ),
-            None,
-        )
-    if video is None and len(videos) == 1:
-        video = videos[0]
-    if video is not None:
-        path = Path(video.get("stored_path") or video.get("source_path") or "")
-        media = {
-            key: video.get(key)
-            for key in ("width", "height", "fps", "frame_count", "duration_sec")
-            if video.get(key) is not None
-        }
-        return path, {}, media
-
-    metadata = (unit.metadata_json or {}) if unit is not None else {}
-    metadata_path = Path(str(metadata.get("source_path") or ""))
-    if metadata_path.is_file():
-        return metadata_path, {}, metadata.get("media_info") or {}
-    raise ValueError(f"{phase} 没有可用于动态复核的视频")
+    return resolved.path, resolved.transformation, resolved.media_info
 
 
 def _tracking_mask_from_calibration(
@@ -319,391 +240,6 @@ async def _experiment(db: AsyncSession, experiment_id: int) -> Experiment:
     return experiment
 
 
-async def _resolve_experiment_mouse(
-    db: AsyncSession,
-    experiment: Experiment,
-    mouse_id: int | None,
-    subject_label: str,
-) -> Mouse | None:
-    query = (
-        select(Mouse)
-        .join(ExperimentMouse, ExperimentMouse.mouse_id == Mouse.id)
-        .where(ExperimentMouse.experiment_id == experiment.id)
-    )
-    if mouse_id is not None:
-        query = query.where(Mouse.id == mouse_id)
-    else:
-        query = query.where(Mouse.mouse_id == subject_label)
-    result = await db.execute(query)
-    return result.scalar_one_or_none()
-
-
-async def _persist_available_analysis(
-    db: AsyncSession,
-    experiment: Experiment,
-    analysis: dict,
-) -> bool:
-    """把当前可用的工作流版本幂等同步到统计结果表。"""
-    if analysis.get("review_status") not in {"available", "accepted"}:
-        return False
-    mouse_id = analysis.get("mouse_id")
-    if mouse_id is None:
-        return False
-    membership_result = await db.execute(
-        select(ExperimentMouse).where(
-            ExperimentMouse.experiment_id == experiment.id,
-            ExperimentMouse.mouse_id == int(mouse_id),
-        )
-    )
-    experiment_record = membership_result.scalar_one_or_none()
-    if experiment_record is None:
-        # Legacy tuning projects may contain a workflow manifest without a
-        # formal mouse-experiment record.  Their artifacts remain useful for
-        # inspection, but must not be fabricated into the statistics table.
-        return False
-    existing_result = await db.execute(
-        select(DatabaseAnalysisResult).where(
-            DatabaseAnalysisResult.experiment_record_id
-            == experiment_record.id
-        )
-    )
-    workflow_analysis_id = str(analysis["id"])
-    existing = list(existing_result.scalars().all())
-    observation_results = list(analysis.get("observation_results") or [])
-    if observation_results:
-        added = False
-        for observation in observation_results:
-            context = observation.get("context") or {}
-            unit_id = context.get("observation_unit_id")
-            unit_ids = [int(unit_id)] if unit_id is not None else []
-            observation_key = str(context.get("observation_key") or "")
-            if any(
-                str((item.indicators or {}).get("__workflow_analysis_id") or "")
-                == workflow_analysis_id
-                and str((item.indicators or {}).get("__observation_key") or "")
-                == observation_key
-                for item in existing
-            ):
-                continue
-            prior_revisions = [
-                int(item.analysis_revision or 0)
-                for item in existing
-                if unit_id is not None
-                and int(unit_id) in [
-                    int(value) for value in (item.observation_unit_ids or [])
-                ]
-            ]
-            db.add(DatabaseAnalysisResult(
-                experiment_id=experiment.id,
-                mouse_id=int(mouse_id),
-                experiment_record_id=experiment_record.id,
-                paradigm=experiment.paradigm,
-                observation_unit_ids=unit_ids,
-                analysis_revision=max(prior_revisions, default=0) + 1,
-                indicators={
-                    "__workflow_analysis_id": workflow_analysis_id,
-                    "__workflow_video_id": observation_key,
-                    "__observation_key": observation_key,
-                    "__slot_key": context.get("slot_key"),
-                    "__session_number": context.get("session_number"),
-                    "__trial_number": context.get("trial_number"),
-                    **(observation.get("indicators") or {}),
-                },
-            ))
-            added = True
-        if not added:
-            return False
-    else:
-        if any(
-            str((item.indicators or {}).get("__workflow_analysis_id") or "")
-            == workflow_analysis_id
-            for item in existing
-        ):
-            return False
-        revision = max(
-            (int(item.analysis_revision or 0) for item in existing),
-            default=0,
-        ) + 1
-        db.add(DatabaseAnalysisResult(
-            experiment_id=experiment.id,
-            mouse_id=int(mouse_id),
-            experiment_record_id=experiment_record.id,
-            paradigm=experiment.paradigm,
-            observation_unit_ids=analysis.get("observation_unit_ids") or [],
-            analysis_revision=revision,
-            indicators={
-                "__workflow_analysis_id": workflow_analysis_id,
-                "__workflow_video_id": analysis.get("video_id"),
-                **(analysis.get("indicators") or {}),
-            },
-        ))
-    experiment_record.status = "analyzed"
-    await db.flush()
-    return True
-
-
-async def _automatic_tracking_sources(
-    db: AsyncSession,
-    experiment: Experiment,
-    readiness: dict,
-    tracking_params: dict,
-) -> tuple[str | None, dict[str, str] | None, dict, dict]:
-    """从正式分配的视频生成追踪 CSV，并返回给统一分析器。
-
-    追踪文件保存在实验目录中；参数摘要进入文件名，修改追踪参数会生成新的、
-    可追溯的结果，而不会覆盖此前结果。
-    """
-    import cv2
-
-    service = _service()
-    definition = get_paradigm_definition(experiment.paradigm)
-    effective_tracking_params = {
-        **(definition.get("tracking_defaults") or {}),
-        **tracking_params,
-    }
-    manifest = service.load_manifest(
-        experiment.id, experiment.project_id, experiment.paradigm
-    )
-    if experiment.paradigm == "BARNES":
-        calibration_entry = next(
-            iter((manifest.get("calibrations") or {}).values()),
-            {},
-        )
-        calibration_config = calibration_entry.get(
-            "config", calibration_entry
-        )
-        arena = calibration_config.get("arena") or {}
-        if all(key in arena for key in ("cx", "cy")):
-            # Barnes trials start under the central cover.  Seeding identity
-            # at the confirmed arena centre prevents the first compression
-            # shimmer at a dark escape hole from becoming the tracked animal.
-            effective_tracking_params.setdefault("initial_anchor", {
-                "x": float(arena["cx"]),
-                "y": float(arena["cy"]),
-            })
-            canvas = (
-                calibration_config.get("_canvas")
-                or calibration_config.get("canvas_size")
-                or {}
-            )
-            if canvas.get("width") and canvas.get("height"):
-                effective_tracking_params.setdefault(
-                    "initial_anchor_canvas",
-                    {
-                        "width": float(canvas["width"]),
-                        "height": float(canvas["height"]),
-                    },
-                )
-    if experiment.paradigm == "3CT":
-        calibration_entry = (
-            manifest.get("calibrations") or {}
-        ).get("experiment") or {}
-        calibration_config = calibration_entry.get("config", calibration_entry)
-        exclusions = list(calibration_config.get("tracking_exclusions") or [])
-        if not exclusions:
-            for zone_key in ("left_zone", "right_zone"):
-                zone = calibration_config.get(zone_key) or {}
-                if all(key in zone for key in ("x1", "y1", "x2", "y2")):
-                    width_px = abs(float(zone["x2"]) - float(zone["x1"]))
-                    height_px = abs(float(zone["y2"]) - float(zone["y1"]))
-                    exclusions.append({
-                        "shape": "circle",
-                        "cx": (float(zone["x1"]) + float(zone["x2"])) / 2,
-                        "cy": (float(zone["y1"]) + float(zone["y2"])) / 2,
-                        "radius": min(width_px, height_px) * 0.30,
-                    })
-        if exclusions:
-            canvas = calibration_config.get("_canvas") or {}
-            effective_tracking_params["identity_exclusions"] = exclusions
-            effective_tracking_params["identity_exclusion_canvas"] = {
-                "width": float(canvas.get("width") or 0),
-                "height": float(canvas.get("height") or 0),
-            }
-            effective_tracking_params["conservative_identity"] = True
-    manifest_videos = {
-        str(item.get("id")): item for item in manifest.get("videos") or []
-    }
-    units = {
-        int(item["id"]): item
-        for item in readiness.get("observation_units") or []
-    }
-    tracking_dir = service.store.ensure_dir(
-        f"experiments/{experiment.id}/tracking"
-    )
-    parameter_hash = hashlib.sha1(
-        json.dumps(
-            {
-                "algorithm_version": TRACKER_ALGORITHM_VERSION,
-                "tracking": effective_tracking_params,
-                "calibrations": manifest.get("calibrations") or {},
-            },
-            sort_keys=True,
-        ).encode("utf-8")
-    ).hexdigest()[:8]
-    paths: dict[str, str] = {}
-    durations: list[float] = []
-    frame_rates: list[float] = []
-    observation_contexts: dict[str, dict] = {}
-
-    tracking_units = [
-        (str(slot_key), int(unit_id))
-        for slot_key, unit_ids in (readiness.get("resolved_assets") or {}).items()
-        for unit_id in unit_ids
-    ]
-    for slot_key, unit_id in tracking_units:
-        unit = units.get(unit_id)
-        if unit is None:
-            continue
-        session_number = unit.get("session_number")
-        trial_number = unit.get("trial_number")
-        observation_key = (
-            f"{slot_key}"
-            f"__s{int(session_number or 0):02d}"
-            f"__t{int(trial_number or 0):02d}"
-            f"__u{int(unit['id'])}"
-        )
-        video_path: Path | None = None
-        mask_path: str | None = None
-        virtual_transformation: dict | None = None
-        output_width = 0
-        output_height = 0
-        duration_sec = 0.0
-        unit_fps = 0.0
-        output_id = unit.get("preprocess_output_id")
-        if output_id is not None:
-            output = await db.get(PreprocessOutput, int(output_id))
-            if output is None:
-                raise ValueError(f"{slot_key} 对应的预处理产物不存在")
-            duration_sec = float((output.media_info or {}).get("duration_sec") or 0)
-            output_width = int((output.media_info or {}).get("width") or 0)
-            output_height = int((output.media_info or {}).get("height") or 0)
-            output_fps = float((output.media_info or {}).get("fps") or 0)
-            unit_fps = output_fps
-            if output_fps > 0:
-                frame_rates.append(output_fps)
-            if output.is_virtual:
-                recording = await db.get(RawRecording, output.recording_id)
-                if recording is None:
-                    raise ValueError(f"{slot_key} 对应的原始录像不存在")
-                video_path = Path(recording.original_path)
-                virtual_transformation = output.transformation or {}
-            else:
-                video_path = Path(output.file_path)
-                mask_path = (output.transformation or {}).get("mask_path")
-        else:
-            video = manifest_videos.get(str(unit.get("source_ref")))
-            if video is None:
-                candidates = [
-                    item for item in manifest.get("videos") or []
-                    if str(item.get("phase") or "") == str(slot_key)
-                    and (
-                        item.get("mouse_id") is None
-                        or int(item.get("mouse_id")) == int(readiness["mouse_id"])
-                    )
-                ]
-                video = candidates[0] if candidates else None
-            if video is not None:
-                video_path = Path(
-                    video.get("stored_path") or video.get("source_path") or ""
-                )
-                duration_sec = float(video.get("duration_sec") or 0)
-                output_width = int(video.get("width") or 0)
-                output_height = int(video.get("height") or 0)
-                video_fps = float(video.get("fps") or 0)
-                unit_fps = video_fps
-                if video_fps > 0:
-                    frame_rates.append(video_fps)
-            else:
-                metadata = unit.get("metadata") or {}
-                assigned_path = (
-                    metadata.get("stored_path")
-                    or metadata.get("source_path")
-                    or ""
-                )
-                if assigned_path:
-                    video_path = Path(assigned_path)
-                duration_sec = float(metadata.get("duration_sec") or 0)
-                output_width = int(metadata.get("width") or 0)
-                output_height = int(metadata.get("height") or 0)
-                unit_fps = float(metadata.get("fps") or 0)
-                if unit_fps > 0:
-                    frame_rates.append(unit_fps)
-
-        if video_path is None or not video_path.is_file():
-            raise ValueError(f"{slot_key} 没有可读取的已分配视频")
-        if output_width <= 0 or output_height <= 0:
-            capture = cv2.VideoCapture(str(video_path))
-            output_width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-            output_height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
-            capture.release()
-        calibration_mask = _tracking_mask_from_calibration(
-            manifest,
-            definition,
-            tracking_dir,
-            output_width,
-            output_height,
-        )
-        if calibration_mask is not None:
-            mask_path = calibration_mask
-        output_name = f"{observation_key}_{parameter_hash}"
-        csv_path = tracking_dir / f"{output_name}.csv"
-        if csv_path.is_file():
-            try:
-                cached_columns = list(pd.read_csv(csv_path, nrows=1).columns)
-            except (OSError, pd.errors.ParserError, pd.errors.EmptyDataError):
-                cached_columns = []
-            if not cached_columns:
-                csv_path.unlink()
-        _, ok = await asyncio.to_thread(
-            track_one_mouse,
-            str(video_path),
-            str(tracking_dir),
-            str(tracking_dir),
-            mask_path,
-            output_name=output_name,
-            parameters=effective_tracking_params,
-            transformation=virtual_transformation,
-        )
-        if not ok or not csv_path.is_file():
-            raise ValueError(f"{slot_key} 自动追踪失败，请检查视频编码或追踪参数")
-        paths[observation_key] = str(csv_path)
-        observation_contexts[observation_key] = {
-            "observation_key": observation_key,
-            "observation_unit_id": int(unit["id"]),
-            "slot_key": slot_key,
-            "session_number": session_number,
-            "trial_number": trial_number,
-            "source_ref": unit.get("source_ref"),
-            "fps": unit_fps or None,
-            "duration_sec": duration_sec or None,
-        }
-        if duration_sec > 0:
-            durations.append(duration_sec)
-
-    if not paths:
-        raise ValueError("当前小鼠没有可用于自动追踪的已分配视频")
-
-    analysis_params: dict = {}
-    if experiment.paradigm == "BARNES":
-        analysis_params["observation_contexts"] = observation_contexts
-    if frame_rates:
-        analysis_params["fps"] = sum(frame_rates) / len(frame_rates)
-    if durations:
-        if experiment.paradigm == "3CT":
-            analysis_params["phase_min"] = sum(durations) / len(durations) / 60
-            analysis_params["total_min"] = sum(durations) / 60
-        else:
-            analysis_params["total_min"] = durations[0] / 60
-    if len(paths) == 1:
-        return (
-            next(iter(paths.values())),
-            None,
-            analysis_params,
-            effective_tracking_params,
-        )
-    return None, paths, analysis_params, effective_tracking_params
-
-
 def _three_chamber_layout_social_side(
     experiment: Experiment,
     readiness: dict | None,
@@ -758,7 +294,9 @@ async def get_workflow(
             experiment.id, experiment.project_id, experiment.paradigm
         )
         for analysis in manifest.get("analyses", []):
-            await _persist_available_analysis(db, experiment, analysis)
+            await AnalysisRunCoordinator(db).persist_available_analysis(
+                experiment, analysis
+            )
         experiment.status = manifest["state"]
         await db.commit()
         template = service.load_calibration_template(
@@ -779,63 +317,12 @@ async def _calibration_frame_content(
     experiment: Experiment,
     db: AsyncSession,
 ) -> bytes:
-    assignment_result = await db.execute(
-        select(AssetAssignment)
-        .where(AssetAssignment.experiment_id == experiment.id)
-        .order_by(AssetAssignment.id)
-        .limit(1)
-    )
-    assignment = assignment_result.scalar_one_or_none()
-    if assignment is not None:
-        return await PreprocessingService(
-            db,
-            LocalFileStore(get_settings().file_storage_root),
-            get_settings().raw_library_root,
-        ).preview_output_frame(assignment.output_id)
     manifest = _analysis_manifest(experiment)
-    videos = manifest.get("videos") or []
-    if videos:
-        path = Path(
-            videos[0].get("stored_path")
-            or videos[0].get("source_path")
-            or ""
-        )
-        if path.is_file():
-            return await asyncio.to_thread(_preview_frame, path)
-
-    # Barnes' dedicated importer materializes videos in barnes_manifest.json,
-    # while the unified workflow deliberately keeps their semantic assignment
-    # in ObservationUnit records.  Result previews must therefore use the same
-    # assigned-unit fallback as automatic tracking instead of assuming every
-    # imported video is duplicated into workflow_manifest.json.
-    unit_result = await db.execute(
-        select(ObservationUnit)
-        .where(
-            ObservationUnit.experiment_id == experiment.id,
-            ObservationUnit.status == "assigned",
-        )
-        .order_by(ObservationUnit.id)
-        .limit(1)
-    )
-    unit = unit_result.scalar_one_or_none()
-    if unit is not None:
-        if unit.preprocess_output_id is not None:
-            return await PreprocessingService(
-                db,
-                LocalFileStore(get_settings().file_storage_root),
-                get_settings().raw_library_root,
-            ).preview_output_frame(unit.preprocess_output_id)
-        metadata = unit.metadata_json or {}
-        path = Path(
-            str(
-                metadata.get("stored_path")
-                or metadata.get("source_path")
-                or ""
-            )
-        )
-        if path.is_file():
-            return await asyncio.to_thread(_preview_frame, path)
-    raise ValueError("尚未分配或导入可用于标定的视频")
+    resolver = _media_resolver(db)
+    return await CalibrationFrameResolver(
+        db,
+        resolver,
+    ).frame_content(experiment, manifest)
 
 
 @router.get(
@@ -894,6 +381,26 @@ async def trajectory_review_data(
         item for item in (analysis.get("indicators") or {}).get("events", [])
         if isinstance(item, dict) and item.get("type") == "arm_entry"
     ]
+    definition = get_paradigm_definition(experiment.paradigm)
+    slot_labels = {
+        str(slot["key"]): str(slot["label"])
+        for slot in definition.get("input_contract", {}).get("slots", [])
+    }
+    calibrations = manifest.get("calibrations") or {}
+    calibration_entry = (
+        calibrations.get(analysis.get("subject_label"))
+        or calibrations.get("experiment")
+        or next(iter(calibrations.values()), {})
+    )
+    calibration_config = calibration_entry.get("config", calibration_entry)
+    review_canvas = (
+        calibration_config.get("_canvas")
+        or calibration_config.get("canvas_size")
+        or {}
+    )
+    fallback_width = int(review_canvas.get("width") or 0)
+    fallback_height = int(review_canvas.get("height") or 0)
+    tracking_contexts = analysis.get("tracking_contexts") or {}
     phases = []
     for phase_name, source in sorted(sources.items()):
         try:
@@ -991,6 +498,20 @@ async def trajectory_review_data(
             )
         except ValueError:
             video_available = False
+        context = tracking_contexts.get(str(phase_name)) or {}
+        slot_key = str(context.get("slot_key") or phase_name)
+        if slot_key not in slot_labels:
+            # Analyses created before R2-A used an internal observation key
+            # such as ``phase1__s00__t00__u249`` as the artifact key.  Keep
+            # that implementation detail out of the review UI while the
+            # media resolver maps it back to the same assigned unit.
+            slot_key = next(
+                (
+                    key for key in slot_labels
+                    if str(phase_name).startswith(f"{key}__")
+                ),
+                slot_key,
+            )
         max_frame = max(
             (
                 float(value) for value in frame_values
@@ -1001,13 +522,16 @@ async def trajectory_review_data(
         fps = max(float(media.get("fps") or default_fps), 0.001)
         phases.append({
             "key": str(phase_name),
-            "label": str(phase_name),
+            "label": slot_labels.get(slot_key, slot_key),
             "fps": fps,
             "duration_sec": float(
                 media.get("duration_sec") or max_frame / fps
             ),
-            "width": int(media.get("width") or 0),
-            "height": int(media.get("height") or 0),
+            # When a historical source video cannot be resolved, the
+            # calibration background and canvas still define the coordinate
+            # space. Never infer the canvas from the largest tracked point.
+            "width": int(media.get("width") or fallback_width or 0),
+            "height": int(media.get("height") or fallback_height or 0),
             "points": points,
             "jumps": quality_phases.get(str(phase_name), {}).get("jumps", []),
             "gaps": gaps,
@@ -1102,6 +626,7 @@ async def apply_trajectory_correction(
         f"experiments/{experiment.id}/tracking/corrections"
     )
     local_artifact = None
+    source_time_clamped = False
     if request.operation == "invalidate_range":
         coordinate_columns = [
             column for column in corrected.columns
@@ -1139,10 +664,39 @@ async def apply_trajectory_correction(
                 0.001,
             )
         base_start_sec = float((transformation or {}).get("start_sec") or 0)
+        requested_start_sec = base_start_sec + anchor_frame / fps
+        requested_end_sec = base_start_sec + (request.end_frame + 1) / fps
+        source_duration = float(media.get("duration_sec") or 0)
+        if source_duration <= 0:
+            capture = cv2.VideoCapture(str(video_path))
+            source_fps = float(capture.get(cv2.CAP_PROP_FPS) or 0)
+            source_frames = float(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+            capture.release()
+            if source_fps > 0 and source_frames > 0:
+                source_duration = source_frames / source_fps
+        local_start_sec = requested_start_sec
+        local_end_sec = requested_end_sec
+        if source_duration > 0:
+            frame_margin = 1 / fps
+            source_end_sec = base_start_sec + source_duration
+            local_start_sec = min(
+                local_start_sec,
+                max(base_start_sec, source_end_sec - frame_margin),
+            )
+            local_end_sec = min(local_end_sec, source_end_sec)
+            if local_end_sec <= local_start_sec:
+                local_end_sec = min(
+                    source_end_sec,
+                    local_start_sec + frame_margin,
+                )
+            source_time_clamped = (
+                local_start_sec != requested_start_sec
+                or local_end_sec != requested_end_sec
+            )
         local_transformation = {
             **(transformation or {}),
-            "start_sec": base_start_sec + anchor_frame / fps,
-            "end_sec": base_start_sec + (request.end_frame + 1) / fps,
+            "start_sec": local_start_sec,
+            "end_sec": local_end_sec,
         }
         width = int(media.get("width") or 0)
         height = int(media.get("height") or 0)
@@ -1265,6 +819,7 @@ async def apply_trajectory_correction(
         ),
         "corrected_artifact": str(corrected_path),
         "local_tracking_artifact": str(local_artifact) if local_artifact else None,
+        "source_time_clamped": source_time_clamped,
         "note": request.note,
         "created_by": getattr(user, "id", None),
         "created_at": datetime.now(timezone.utc).astimezone().isoformat(),
@@ -1281,7 +836,9 @@ async def apply_trajectory_correction(
         "details": provenance,
     })
     service.save_manifest(experiment.id, updated_manifest)
-    await _persist_available_analysis(db, experiment, corrected_analysis)
+    await AnalysisRunCoordinator(db).persist_available_analysis(
+        experiment, corrected_analysis
+    )
     experiment.status = updated_manifest["state"]
     await db.commit()
     return corrected_analysis
@@ -1327,6 +884,27 @@ async def trajectory_review_frame(
             source_time = start_sec + at_sec
             if end_sec is not None:
                 source_time = min(source_time, max(start_sec, float(end_sec) - 0.001))
+            # External tracking data can be longer than the assigned preview
+            # video (for example a short acquisition fixture or a truncated
+            # recording). Keep the review non-blocking by showing the final
+            # readable frame instead of seeking past EOF and returning 404.
+            source_fps = float(
+                media.get("fps")
+                or capture.get(cv2.CAP_PROP_FPS)
+                or 0
+            )
+            source_duration = float(media.get("duration_sec") or 0)
+            if source_duration <= 0 and source_fps > 0:
+                source_duration = (
+                    float(capture.get(cv2.CAP_PROP_FRAME_COUNT)) / source_fps
+                )
+            if source_duration > 0:
+                frame_margin = 1 / source_fps if source_fps > 0 else 0.001
+                source_end_sec = start_sec + source_duration
+                source_time = min(
+                    source_time,
+                    max(start_sec, source_end_sec - frame_margin),
+                )
             capture.set(cv2.CAP_PROP_POS_MSEC, source_time * 1000)
             ok, image = capture.read()
         finally:
@@ -1565,10 +1143,10 @@ async def analysis_heatmap(
         analysis = _manifest_analysis(manifest, analysis_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="分析结果不存在")
-    if not _analysis_is_available(manifest, analysis):
+    if analysis.get("review_status") == "rejected":
         raise HTTPException(
             status_code=409,
-            detail="该分析版本已失效，不能生成热度图",
+            detail="被拒绝的分析版本不能生成热度图",
         )
     sources = analysis.get("tracking_artifacts") or {}
     if not sources:
@@ -1839,8 +1417,9 @@ async def analyze(
 ):
     experiment = await _experiment(db, experiment_id)
     try:
-        mouse = await _resolve_experiment_mouse(
-            db, experiment, request.mouse_id, request.subject_label
+        coordinator = AnalysisRunCoordinator(db)
+        mouse = await coordinator.resolve_experiment_mouse(
+            experiment, request.mouse_id, request.subject_label
         )
         if experiment.experiment_mice and mouse is None:
             raise ValueError("分析受试者未绑定到该实验的小鼠")
@@ -1924,8 +1503,7 @@ async def analyze(
                     tracking_csv_paths,
                     derived_params,
                     effective_tracking_params,
-                ) = await _automatic_tracking_sources(
-                    db,
+                ) = await coordinator.automatic_tracking_sources(
                     experiment,
                     readiness,
                     request.tracking_params,
@@ -1938,12 +1516,10 @@ async def analyze(
             analysis_unit_ids = []
         experiment.status = "running"
         await db.commit()
-        result = _service().analyze(
-            experiment.id,
-            experiment.project_id,
-            experiment.paradigm,
-            request.subject_label,
-            mouse.id if mouse else None,
+        result = await coordinator.run_workflow_analysis(
+            experiment,
+            subject_label=request.subject_label,
+            mouse_id=mouse.id if mouse else None,
             tracking_data=request.tracking_data,
             tracking_csv_path=tracking_csv_path,
             tracking_csv_paths=tracking_csv_paths,
@@ -1954,10 +1530,8 @@ async def analyze(
         )
         if result.get("errors"):
             raise HTTPException(status_code=422, detail=result["errors"])
-        manifest = _service().load_manifest(
-            experiment.id, experiment.project_id, experiment.paradigm
-        )
-        await _persist_available_analysis(db, experiment, result)
+        manifest = coordinator.load_manifest(experiment)
+        await coordinator.persist_available_analysis(experiment, result)
         experiment.status = manifest["state"]
         await db.commit()
         return result
@@ -2047,7 +1621,9 @@ async def recalculate_three_chamber(
         stored["recalculated_from_analysis_id"] = analysis_id
         service.save_manifest(experiment.id, next_manifest)
 
-        await _persist_available_analysis(db, experiment, stored)
+        await AnalysisRunCoordinator(db).persist_available_analysis(
+            experiment, stored
+        )
         experiment.status = next_manifest["state"]
         await db.commit()
         return stored
@@ -2085,7 +1661,9 @@ async def results(
         experiment.id, experiment.project_id, experiment.paradigm
     )
     for analysis in manifest.get("analyses", []):
-        await _persist_available_analysis(db, experiment, analysis)
+        await AnalysisRunCoordinator(db).persist_available_analysis(
+            experiment, analysis
+        )
     persisted = list((await db.execute(
         select(DatabaseAnalysisResult)
         .where(DatabaseAnalysisResult.experiment_id == experiment.id)
@@ -2154,7 +1732,9 @@ async def resolve_review(
             None,
         )
         if analysis is not None:
-            await _persist_available_analysis(db, experiment, analysis)
+            await AnalysisRunCoordinator(db).persist_available_analysis(
+                experiment, analysis
+            )
         experiment.status = result["state"]
         await db.commit()
         return result
