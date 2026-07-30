@@ -572,3 +572,35 @@ docs/ML_TRAINING_AND_INFERENCE_PLATFORM_PLAN.md，以及 docs/ml-platform 下的
 项目最大的资产不是某个追踪算法，而是已经建立的小鼠实验记录、输入槽位、Artifact、
 分析修订、统计规则和端到端验收契约。后续 ML 能力必须接入这些契约，不能绕开它们
 另建一套不可追溯的数据链。
+
+## 17. R2-A 收尾与 R3 交接（2026-07-30）
+
+R2-A 已通过用户复核，联合 R1/R2 验收提交为：
+
+```text
+5d863cf refactor: complete R1 media and R2 analysis coordination
+```
+
+本地验收标签为 `refactor-r2a-accepted-2026-07-30`。`codex/refactor-r2a` 已推送至 `origin`；标签推送在本机连接 GitHub 的 443 端口恢复后执行：
+
+```powershell
+git push origin refactor-r2a-accepted-2026-07-30
+```
+
+当前工作分支为 `codex/refactor-r3`，它仅从该验收标签创建，尚无 R3 代码改动。R2 收尾门禁结果：
+
+```text
+pytest -q: 191 passed, 1 existing Starlette/httpx deprecation warning
+npm run build: passed
+npx playwright test: 5 passed
+```
+
+R3 只规划视频预处理内部服务拆分。开始下一个对话后，先阅读：
+
+1. `AGENTS.md`
+2. `docs/PRODUCT_REQUIREMENTS_BASELINE_V2_3.md`
+3. `docs/MODULE_DEVELOPMENT_CONTRACT.md`
+4. `docs/GIT_VERSIONING_AND_ROLLBACK_POLICY.md`
+5. `docs/R3_PREPROCESSING_BOUNDARY_PLAN_2026-07-30.md`
+
+然后确认 `git status --short` 为空、检查远端标签推送状态，并只讨论/实现 R3.1 的服务边界。不得把 R4 的 schema/Artifact 迁移、R5 Worker 或 R6 部署修复并入 R3。
