@@ -3,22 +3,47 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.app.services.preprocessing_kernel import (
-    PreprocessingService as PreprocessingKernel,
-)
+from sqlalchemy import select
+
+from backend.app.models.preprocessing import PreprocessRecipe
+from backend.app.models.project import Project
+from backend.app.schemas.preprocessing import PreprocessOperation
+from backend.app.services.preprocessing_support import PreprocessingContext
 
 
 class PreprocessPlanningService:
     """创建和读取技术配方，并集中校验时间切段。"""
 
-    def __init__(self, kernel: PreprocessingKernel):
-        self._kernel = kernel
+    def __init__(self, context: PreprocessingContext):
+        self.context = context
+        self.db = context.db
+    async def create_recipe(
+        self,
+        project_id: int,
+        name: str,
+        operations: list[PreprocessOperation],
+        materialize: bool,
+    ) -> PreprocessRecipe:
+        if await self.db.get(Project, project_id) is None:
+            raise ValueError("项目不存在")
+        recipe = PreprocessRecipe(
+            project_id=project_id,
+            name=name,
+            operations=[operation.model_dump() for operation in operations],
+            materialize=materialize,
+        )
+        self.db.add(recipe)
+        await self.db.flush()
+        return recipe
 
-    async def create_recipe(self, *args, **kwargs):
-        return await self._kernel.create_recipe(*args, **kwargs)
-
-    async def list_recipes(self, *args, **kwargs):
-        return await self._kernel.list_recipes(*args, **kwargs)
+    async def list_recipes(
+        self, project_id: int | None = None
+    ) -> list[PreprocessRecipe]:
+        query = select(PreprocessRecipe).order_by(PreprocessRecipe.id.desc())
+        if project_id is not None:
+            query = query.where(PreprocessRecipe.project_id == project_id)
+        result = await self.db.execute(query)
+        return list(result.scalars().all())
 
     @staticmethod
     def validate_segments(

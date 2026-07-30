@@ -1,11 +1,15 @@
 # R3 视频预处理内部拆分计划
 
 > 日期：2026-07-30  
-> 状态：R3.1 已通过用户验收，进入版本收尾
+> 状态：R3.1 已验收；R3.2/R3.3 自动化完成，等待 R3 整体验收
 > 起点：`refactor-r2a-accepted-2026-07-30`（提交 `5d863cf`）
 
 实现范围、自动化结果和人工验收步骤见
 `docs/R3_PREPROCESSING_BOUNDARY_USER_ACCEPTANCE_2026-07-30.md`。
+剩余真实实现迁移与兼容收敛见
+`docs/R3_REMAINING_IMPLEMENTATION_PLAN_2026-07-30.md`。
+R3 整体结果见
+`docs/R3_COMPLETE_USER_ACCEPTANCE_2026-07-30.md`。
 
 ## 1. 重构目标
 

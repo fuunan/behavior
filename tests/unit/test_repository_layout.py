@@ -111,3 +111,33 @@ def test_preprocessing_adapters_orchestrate_r3_services_not_the_kernel():
         source = (ROOT / relative_path).read_text(encoding="utf-8")
         assert "PreprocessingServices" in source
         assert "preprocessing_kernel" not in source
+
+
+def test_r32_services_own_implementations_without_kernel_delegation():
+    services_root = ROOT / "backend" / "app" / "services"
+    service_files = (
+        "raw_media_service.py",
+        "media_inspection_service.py",
+        "preprocess_planning_service.py",
+        "preprocess_execution_service.py",
+        "preprocess_catalog_service.py",
+        "acquisition_draft_service.py",
+        "assignment_service.py",
+    )
+    for filename in service_files:
+        source = (services_root / filename).read_text(encoding="utf-8")
+        assert "preprocessing_kernel" not in source
+        assert "self._kernel" not in source
+        assert "*args, **kwargs" not in source
+        assert "backend.app.api." not in source
+
+
+def test_r33_removes_preprocessing_kernel_and_legacy_facade():
+    services_root = ROOT / "backend" / "app" / "services"
+    assert not (services_root / "preprocessing_kernel.py").exists()
+    facade_source = (
+        services_root / "preprocessing_service.py"
+    ).read_text(encoding="utf-8")
+    assert "class PreprocessingServices" in facade_source
+    assert "class PreprocessingService:" not in facade_source
+    assert "preprocessing_kernel" not in facade_source

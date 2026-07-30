@@ -958,9 +958,7 @@ def test_library_sync_skips_inaccessible_legacy_recording_paths(
     client, auth_headers, monkeypatch
 ):
     from backend.app.config import get_settings
-    from backend.app.services.preprocessing_kernel import (
-        PreprocessingService as PreprocessingKernel,
-    )
+    from backend.app.services.raw_media_service import RawMediaService
 
     suffix = uuid.uuid4().hex[:8]
     project = client.post(
@@ -980,7 +978,7 @@ def test_library_sync_skips_inaccessible_legacy_recording_paths(
     assert registered.status_code == 200, registered.text
     recording_id = registered.json()[0]["id"]
 
-    original_recording_path = PreprocessingKernel.recording_path
+    original_recording_path = RawMediaService.recording_path
 
     def inaccessible_path(self, recording):
         if recording.id == recording_id:
@@ -988,7 +986,7 @@ def test_library_sync_skips_inaccessible_legacy_recording_paths(
         return original_recording_path(self, recording)
 
     monkeypatch.setattr(
-        PreprocessingKernel, "recording_path", inaccessible_path
+        RawMediaService, "recording_path", inaccessible_path
     )
     synced = client.post(
         "/api/v1/preprocessing/recordings/sync-library",

@@ -3,7 +3,7 @@
 更新时间：2026-07-29  
 实际开发目录：`D:\app\BehaviorApp`  
 GitHub：`https://github.com/fuunan/behavior`  
-当前分支：`codex/refactor-r3`
+当前分支：`codex/refactor-r3-2`
 已推送基线提交：`0044761410ea3e10361d81670c887f33e33edc68`  
 适用对象：接手项目的新对话、开发者或其他 AI Agent
 
@@ -624,3 +624,20 @@ R3.1 已在 `codex/refactor-r3` 完成代码实现和自动化门禁，并于 20
 `docs/R3_PREPROCESSING_BOUNDARY_USER_ACCEPTANCE_2026-07-30.md`。收尾时创建验收提交与
 annotated tag `refactor-r3-accepted-2026-07-30`，不自动推送或合并 `master`。R4 必须从
 该标签创建新分支，不得把 R4 schema/Artifact 迁移继续写入 R3 分支。
+
+## 19. R3.2/R3.3 实现交接（2026-07-30）
+
+复核发现原 R3 accepted 提交实际只完成 R3.1 服务边界。现已从精确标签
+`refactor-r3.1-accepted-2026-07-30` 创建 `codex/refactor-r3-2`，完成真实实现迁移和
+兼容收敛：
+
+- 七个职责服务直接拥有各自数据库与媒体用例；
+- 删除 `preprocessing_kernel.py` 和未使用的旧兼容类；
+- 保留纯媒体 support 和 62 行服务组装门面；
+- 定向测试 `21 passed`；
+- 根目录后端全量 `197 passed`；
+- 前端构建通过；
+- Playwright 全量 `5 passed`。
+
+完整结果见 `docs/R3_COMPLETE_USER_ACCEPTANCE_2026-07-30.md`。当前等待用户确认 R3
+整体通过；确认前不创建完整 R3 accepted 标签、不恢复 R4 编码。
