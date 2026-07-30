@@ -587,7 +587,7 @@ R2-A 已通过用户复核，联合 R1/R2 验收提交为：
 git push origin refactor-r2a-accepted-2026-07-30
 ```
 
-当前工作分支为 `codex/refactor-r3`，它仅从该验收标签创建，尚无 R3 代码改动。R2 收尾门禁结果：
+当前工作分支为 `codex/refactor-r3`。R3 规划提交为 `6878e7b docs: plan R3 preprocessing boundary`，仅包含文档、没有 R3 代码改动；该分支和 R2-A 验收标签均待本机到 GitHub 的 443 连接恢复后推送。R2 收尾门禁结果：
 
 ```text
 pytest -q: 191 passed, 1 existing Starlette/httpx deprecation warning
