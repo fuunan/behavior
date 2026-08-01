@@ -1,7 +1,7 @@
 # 重构阶段 R4.2 Artifact Registry 与受控本地存储计划
 
 > 日期：2026-08-01
-> 状态：架构边界已冻结，等待按切片实现与自动化验收
+> 状态：R4.2-A 安全底座候选与自动化门禁通过，准备进入 R4.2-B
 > 起点：`refactor-r4.1-accepted-2026-08-01`（提交 `ad7df03`）
 > 工作分支：`codex/refactor-r4`
 
@@ -218,3 +218,20 @@ REST/SDK/MCP 映射。
 R4.2 只有在 A、B、C 三个切片分别通过定向门禁，并最终通过完整后端、前端构建、模块独立
 E2E、全量 Playwright 与 SQLite/PostgreSQL 迁移对账后才可提交用户验收。正式数据库和历史
 Artifact 始终保持未修改；历史副本回填、读取切换和旧载体冻结分别属于 R4.3/R4.4。
+
+## 11. R4.2-A 候选结果（2026-08-01）
+
+R4.2-A 实现提交为 `7b1160e`。已完成 Artifact、typed binding、lineage、迁移
+`20260801_0003`、受控本地存储、批次发布/补偿服务和定向故障测试，尚未接入任何生产
+写入链。
+
+验证结果：
+
+- Artifact、存储、迁移和旧存储安全回归：`40 passed, 3 skipped`；
+- 仓库根目录后端全量：`230 passed, 3 skipped, 1 warning`；
+- PostgreSQL 17.10 隔离实例：专属升级用例通过，重复 upgrade 与 `alembic check` 无漂移，
+  revision 为 `20260801_0003`，三张 Artifact 表存在；
+- PostgreSQL 实例已停止，任务临时目录已删除；正式数据库未连接或修改。
+
+三个跳过项是默认测试环境未配置 PostgreSQL，以及当前 Windows 权限无法创建 symlink；
+真实 PostgreSQL 已另行执行，Windows junction/reparse point 用例实际通过。

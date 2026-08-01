@@ -682,4 +682,11 @@ R4.2 只登记新生成的不可变实际文件，不把可变 `workflow_manifes
 模板当作 Artifact，虚拟预处理输出也不复制成伪受管文件。固定发布协议为同目录临时写入、
 校验、原子发布、同一业务事务登记，失败时补偿删除本次发布文件。任何实现和测试仍只使用
 隔离新库与临时目录，不得迁移、stamp 或修改正式数据库。完整计划见
-`docs/R4_2_ARTIFACT_REGISTRY_PLAN_2026-08-01.md`；下一项任务是 R4.2-A 安全底座。
+`docs/R4_2_ARTIFACT_REGISTRY_PLAN_2026-08-01.md`。
+
+R4.2-A 安全底座已完成候选实现，提交为 `7b1160e`。新增 revision
+`20260801_0003`、Artifact/typed binding/lineage、受控本地存储和多文件批次补偿协议，
+但尚未接入任何生产写入链。定向门禁 `40 passed, 3 skipped`，后端全量
+`230 passed, 3 skipped`；PostgreSQL 17.10 隔离实例真实升级、重复 upgrade、
+`alembic check` 和新表核验通过，实例及临时目录已清理。下一项任务是 R4.2-B：只接入
+新物化预处理视频和活动区域掩膜，虚拟输出不登记受管文件。
