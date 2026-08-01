@@ -7,6 +7,7 @@ from sqlalchemy import select
 from backend.app.tools.base import ToolProtocol, PipelineContext
 from backend.app.pipeline.tracker import track_one_mouse
 from backend.app.models.preprocessing import AssetAssignment, PreprocessOutput
+from backend.app.services.media_resolution_service import AssignedMediaResolver
 
 
 class BgSubtractTool(ToolProtocol):
@@ -32,11 +33,15 @@ class BgSubtractTool(ToolProtocol):
             )
             .where(AssetAssignment.experiment_id == experiment_id)
         )
+        resolver = AssignedMediaResolver(self.db, self.store, "raw/originals")
         for output in assigned.scalars().all():
-            if Path(output.file_path).is_file():
-                videos[output.file_path] = (
-                    (output.transformation or {}).get("mask_path")
-                )
+            media_path, _, _ = await resolver.resolve_preprocess_path(
+                output, label=f"预处理产物 {output.id}"
+            )
+            mask_path = await resolver.resolve_preprocess_mask(
+                output, label=f"预处理产物 {output.id}"
+            )
+            videos[str(media_path)] = str(mask_path) if mask_path else None
         tracking_csvs = []
         backgrounds = []
 

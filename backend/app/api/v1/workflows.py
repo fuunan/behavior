@@ -16,6 +16,7 @@ from backend.app.analysis.tracking_qc import tracking_coordinate_columns
 from backend.app.config import get_settings
 from backend.app.models.base import get_db
 from backend.app.models.experiment import AnalysisResult as DatabaseAnalysisResult
+from backend.app.models.artifact import Artifact
 from backend.app.models.experiment import Experiment, ExperimentMouse, ObservationUnit
 from backend.app.models.mouse import Mouse
 from backend.app.models.user import User
@@ -40,6 +41,10 @@ from backend.app.services.observation_service import ObservationService
 from backend.app.services.media_resolution_service import (
     AssignedMediaResolver,
     CalibrationFrameResolver,
+)
+from backend.app.services.artifact_resolution_service import (
+    ArtifactResolutionError,
+    validate_artifact_record,
 )
 from backend.app.storage.local import LocalFileStore
 from backend.app.pipeline.gpu_ops import torch_cuda_status
@@ -87,6 +92,38 @@ def _analysis_is_available(manifest: dict, analysis: dict) -> bool:
         and item.get("status") == "pending"
         for item in manifest.get("review_events") or []
     )
+
+
+async def _read_tracking_csv(
+    db: AsyncSession,
+    analysis: dict,
+    phase: str,
+    legacy_path: str,
+) -> pd.DataFrame:
+    """Read a tracking table through its analysis Artifact when registered."""
+    artifact_key = str(phase)
+    result = await db.execute(
+        select(Artifact).where(
+            Artifact.artifact_type.in_(("tracking_csv", "automatic_tracking_csv"))
+        )
+    )
+    candidates = [
+        item for item in result.scalars().all()
+        if (item.provenance_json or {}).get("workflow_analysis_id") == analysis.get("id")
+        and str((item.provenance_json or {}).get("artifact_key") or "") == artifact_key
+    ]
+    if candidates:
+        # A rerun can publish the same manifest key more than once; the
+        # manifest path identifies the legacy projection, while the newest
+        # registered artifact is the authoritative revision.
+        candidates.sort(key=lambda item: int(item.id or 0), reverse=True)
+        resolved = await validate_artifact_record(
+            candidates[0],
+            LocalFileStore(get_settings().file_storage_root),
+            legacy_path=legacy_path,
+        )
+        return pd.read_csv(resolved.path)
+    return pd.read_csv(Path(legacy_path))
 
 
 async def _analysis_video_source(
@@ -404,7 +441,7 @@ async def trajectory_review_data(
     phases = []
     for phase_name, source in sorted(sources.items()):
         try:
-            frame = pd.read_csv(source)
+            frame = await _read_tracking_csv(db, analysis, phase_name, str(source))
         except (OSError, ValueError) as error:
             raise HTTPException(status_code=404, detail=str(error))
         coordinate_columns = tracking_coordinate_columns(frame)
@@ -598,7 +635,9 @@ async def apply_trajectory_correction(
         raise HTTPException(status_code=404, detail="所选阶段没有可校正的轨迹")
 
     try:
-        corrected = pd.read_csv(source_path)
+        corrected = await _read_tracking_csv(
+            db, source_analysis, request.phase, str(source_path)
+        )
     except (OSError, ValueError) as error:
         raise HTTPException(status_code=404, detail=str(error))
     frame_column = next(
@@ -1035,7 +1074,9 @@ async def trajectory_preview(
             for item in (analysis.get("tracking_qc") or {}).get("phases", [])
         }
         for index, (phase_name, source) in enumerate(sorted(sources.items())):
-            frame = pd.read_csv(source)
+            frame = await _read_tracking_csv(
+                db, analysis, str(phase_name), str(source)
+            )
             coordinate_columns = tracking_coordinate_columns(frame)
             if coordinate_columns is None:
                 continue
@@ -1181,8 +1222,10 @@ async def analysis_heatmap(
         source_width = float(canvas.get("width") or background.shape[1])
         source_height = float(canvas.get("height") or background.shape[0])
         occupancy = np.zeros(background.shape[:2], dtype=np.float32)
-        for source in sources.values():
-            frame = pd.read_csv(source)
+        for phase_name, source in sources.items():
+            frame = await _read_tracking_csv(
+                db, analysis, str(phase_name), str(source)
+            )
             coordinate_columns = tracking_coordinate_columns(frame)
             if coordinate_columns is None:
                 continue

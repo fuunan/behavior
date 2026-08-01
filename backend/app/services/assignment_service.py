@@ -85,6 +85,18 @@ class AssignmentService:
             },
         )
 
+        from backend.app.services.media_resolution_service import AssignedMediaResolver
+
+        media_resolver = AssignedMediaResolver(
+            self.db, self.store, str(self.context.raw_library_root)
+        )
+        resolved_path, _, _ = await media_resolver.resolve_preprocess_path(
+            output, label=output.name
+        )
+        resolved_mask = await media_resolver.resolve_preprocess_mask(
+            output, label=output.name
+        )
+
         assignment = AssetAssignment(
             output_id=output.id,
             experiment_id=experiment.id,
@@ -106,21 +118,17 @@ class AssignmentService:
             experiment_id=experiment.id,
             mouse_id=request.mouse_id,
             file_type="video_virtual" if output.is_virtual else "video",
-            file_path=output.file_path,
-            file_size=(
-                Path(output.file_path).stat().st_size
-                if Path(output.file_path).is_file() else 0
-            ),
+            file_path=str(resolved_path),
+            file_size=resolved_path.stat().st_size,
         )
         self.db.add(file_record)
-        mask_path = (output.transformation or {}).get("mask_path")
-        if mask_path and Path(mask_path).is_file():
+        if resolved_mask is not None:
             self.db.add(ExperimentFile(
                 experiment_id=experiment.id,
                 mouse_id=request.mouse_id,
                 file_type="tracking_mask",
-                file_path=mask_path,
-                file_size=Path(mask_path).stat().st_size,
+                file_path=str(resolved_mask),
+                file_size=resolved_mask.stat().st_size,
             ))
         if experiment.status == "pending":
             experiment.status = "imported"
@@ -131,8 +139,8 @@ class AssignmentService:
             experiment.paradigm,
             output_id=output.id,
             source_path=str(self.raw_media.recording_path(recording)),
-            stored_path=output.file_path,
-            file_name=Path(output.file_path).name,
+            stored_path=str(resolved_path),
+            file_name=resolved_path.name,
             subject_label=mouse.mouse_id if mouse is not None else output.name,
             mouse_id=request.mouse_id,
             phase=slot_key,

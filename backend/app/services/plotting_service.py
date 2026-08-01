@@ -462,6 +462,8 @@ class PlottingService:
             )).scalars().all())
 
         figure_artifact_ids = [item.id for item in artifacts]
+        shadow_rows = []
+        registry_paths = {}
         if figure_artifact_ids:
             shadow_rows = list((await self.db.execute(
                 select(Artifact, ArtifactBinding)
@@ -470,6 +472,12 @@ class PlottingService:
             )).all())
             invalidated_at = datetime.now(timezone.utc).replace(tzinfo=None)
             for artifact, binding in shadow_rows:
+                from backend.app.services.artifact_resolution_service import (
+                    validate_artifact_record,
+                )
+                registry_paths[int(binding.figure_artifact_id)] = (
+                    await validate_artifact_record(artifact, self.store)
+                ).path
                 artifact.status = "invalidated"
                 artifact.invalidated_at = invalidated_at
                 artifact.invalidation_reason = "figure_artifact_deleted_with_dataset"
@@ -480,7 +488,7 @@ class PlottingService:
         storage_root = self.store.root.resolve()
         removed_files = 0
         for artifact in artifacts:
-            path = Path(artifact.file_path).resolve()
+            path = registry_paths.get(int(artifact.id)) or Path(artifact.file_path).resolve()
             if path.is_relative_to(storage_root) and path.is_file():
                 path.unlink()
                 removed_files += 1

@@ -21,6 +21,10 @@ from backend.app.schemas.plotting import (
 )
 from backend.app.schemas.result_curation import CuratedDatasetCreate, CuratedExportRequest
 from backend.app.services.plotting_service import PlottingService
+from backend.app.services.artifact_resolution_service import (
+    ArtifactResolutionError,
+    resolve_artifact,
+)
 from backend.app.storage.local import LocalFileStore
 
 router = APIRouter()
@@ -380,9 +384,24 @@ async def artifact_content(
         artifact = await _service(db).get_artifact(artifact_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail=str(error))
-    path = Path(artifact.file_path)
-    if not path.is_file():
-        raise HTTPException(status_code=410, detail="绘图产物文件已丢失")
+    try:
+        resolved = await resolve_artifact(
+            db,
+            LocalFileStore(get_settings().file_storage_root),
+            subject_kind="figure_artifact",
+            subject_id=int(artifact.id),
+            artifact_types=(
+                f"plot_{artifact.artifact_type}",
+                "historical_figure_artifact",
+            ),
+            legacy_path=artifact.file_path,
+        )
+    except ArtifactResolutionError as error:
+        raise HTTPException(
+            status_code=410,
+            detail={"code": error.code, "message": error.message},
+        ) from error
+    path = resolved.path
     return FileResponse(
         path,
         media_type=artifact.mime_type,

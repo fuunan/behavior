@@ -26,6 +26,10 @@ from backend.app.services.preprocessing_service import (
     PreprocessingServices,
     _preview_frame,
 )
+from backend.app.services.artifact_resolution_service import (
+    ArtifactResolutionError,
+    resolve_artifact,
+)
 from backend.app.storage.local import LocalFileStore
 
 
@@ -147,6 +151,63 @@ class AssignedMediaResolver:
             )
         return path
 
+    async def resolve_preprocess_path(
+        self, output: PreprocessOutput, *, label: str
+    ) -> tuple[Path, str, dict[str, Any]]:
+        """Resolve a materialized output through Artifact first.
+
+        ``file_path`` remains a compatibility carrier for historical rows, but
+        a matching binding is authoritative and a broken binding never falls
+        back to that carrier.
+        """
+        output_id = getattr(output, "id", None)
+        if output_id is None:
+            return (
+                self._checked_path(output.file_path, label=label),
+                "legacy_path",
+                {"resolver": "legacy_path"},
+            )
+        try:
+            resolved = await resolve_artifact(
+                self.db,
+                self.store,
+                subject_kind="preprocess_output",
+                subject_id=int(output_id),
+                artifact_types=("preprocessed_video", "historical_preprocessed_output"),
+                legacy_path=output.file_path,
+            )
+        except ArtifactResolutionError as error:
+            raise MediaResolutionError(
+                f"ARTIFACT_{error.code.upper()}",
+                f"{label}对应的 Artifact 不可读取：{error.message}",
+            ) from error
+        return resolved.path, resolved.source_kind, dict(resolved.provenance)
+
+    async def resolve_preprocess_mask(
+        self, output: PreprocessOutput, *, label: str
+    ) -> Path | None:
+        mask_path = (output.transformation or {}).get("mask_path")
+        if not mask_path:
+            return None
+        output_id = getattr(output, "id", None)
+        if output_id is None:
+            return self._checked_path(mask_path, label=label)
+        try:
+            resolved = await resolve_artifact(
+                self.db,
+                self.store,
+                subject_kind="preprocess_output",
+                subject_id=int(output_id),
+                artifact_types="activity_mask",
+                legacy_path=mask_path,
+            )
+        except ArtifactResolutionError as error:
+            raise MediaResolutionError(
+                f"ARTIFACT_{error.code.upper()}",
+                f"{label}对应的活动区域掩膜不可读取：{error.message}",
+            ) from error
+        return resolved.path
+
     async def resolve_unit(
         self,
         unit: Any,
@@ -200,16 +261,21 @@ class AssignedMediaResolver:
                     is_virtual=True,
                     provenance={"resolver": "preprocess_output_virtual"},
                 )
-            path = self._checked_path(output.file_path, label=label)
+            path, resolved_kind, artifact_provenance = await self.resolve_preprocess_path(
+                output, label=label
+            )
             return ResolvedMediaSource(
                 path=path,
-                source_kind=source_kind or "preprocess_output",
+                source_kind=source_kind or resolved_kind,
                 source_ref=source_ref,
                 observation_unit_id=int(unit_id) if unit_id is not None else None,
                 preprocess_output_id=int(output_id),
                 transformation=transformation,
                 media_info=media_info,
-                provenance={"resolver": "preprocess_output_materialized"},
+                provenance={
+                    "resolver": "preprocess_output_artifact",
+                    **artifact_provenance,
+                },
             )
 
         metadata = _metadata(unit)

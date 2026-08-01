@@ -130,6 +130,43 @@ def _validate_artifact_file(artifact: Artifact, store: LocalFileStore) -> Path:
     return path
 
 
+async def validate_artifact_record(
+    artifact: Artifact,
+    store: LocalFileStore,
+    *,
+    legacy_path: str | Path | None = None,
+) -> ResolvedArtifactSource:
+    """Validate one already-selected Artifact record.
+
+    Used by consumers that select an artifact from immutable provenance rather
+    than from a subject binding (for example a manifest analysis revision).
+    """
+    try:
+        path = await asyncio.to_thread(_validate_artifact_file, artifact, store)
+    except ArtifactResolutionError:
+        raise
+    except Exception as error:
+        if legacy_path is not None:
+            path = await asyncio.to_thread(_validate_legacy_path, legacy_path)
+            return ResolvedArtifactSource(
+                path=path,
+                source_kind="legacy_path",
+                provenance=_provenance({"resolver": "legacy_path"}),
+            )
+        raise error
+    provenance = dict(artifact.provenance_json or {})
+    return ResolvedArtifactSource(
+        path=path,
+        source_kind="artifact",
+        artifact_id=artifact.id,
+        artifact_uid=artifact.artifact_uid,
+        artifact_type=artifact.artifact_type,
+        binding_id=None,
+        artifact_key=str(provenance.get("artifact_key")) if provenance.get("artifact_key") is not None else None,
+        provenance=_provenance(provenance),
+    )
+
+
 def _normalized_types(artifact_types: Iterable[str] | str) -> tuple[str, ...]:
     values = (artifact_types,) if isinstance(artifact_types, str) else artifact_types
     try:
