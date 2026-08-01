@@ -98,6 +98,7 @@ Windows 单机版无需登录；服务自动使用本机研究者身份。服务
                 "analysis_provenance_v1",
                 "project_relative_raw_library_v1",
                 "confirmed_acquisition_assignment_v1",
+                "barnes_ml_calibration_vertical_slice_v1",
             ],
         }
 

@@ -62,6 +62,22 @@ ANALYSIS_JOB_LIFECYCLE_COLUMNS = {
 ANALYSIS_JOB_LIFECYCLE_INDEXES = {
     "analysis_jobs.ix_analysis_jobs_lease_expires_at",
 }
+ANALYSIS_JOB_ML_COLUMNS = {
+    "analysis_jobs.job_type",
+    "analysis_jobs.input_artifact_ids",
+    "analysis_jobs.parameters_snapshot",
+}
+ANALYSIS_JOB_ML_INDEXES = {
+    "analysis_jobs.ix_analysis_jobs_job_type",
+}
+BARNES_ML_TABLES = {
+    "ml_datasets",
+    "ml_dataset_samples",
+    "ml_annotations",
+    "ml_model_versions",
+    "ml_inference_runs",
+    "ml_workers",
+}
 
 LEGACY_MISSING_INDEXES = {
     "analysis_results.ix_analysis_results_experiment_record_id",
@@ -209,19 +225,32 @@ def _status_from_connection(connection: Connection) -> DatabaseStatus:
         )
 
     missing_table_set = set(missing_tables)
-    is_pre_artifact_schema = missing_table_set == POST_R4_1_TABLES
-    is_pre_attempt_schema = missing_table_set == ANALYSIS_JOB_ATTEMPT_TABLES
-    is_pre_artifact_attempt_schema = missing_table_set == (
+    # The ML vertical slice is an additive revision.  Strip that known set
+    # before recognizing the older R4 transition shapes, but require the
+    # complete set so a partially deleted ML schema is still rejected.
+    base_missing_table_set = missing_table_set - BARNES_ML_TABLES
+    ml_tables_complete_gap = (
+        missing_table_set == BARNES_ML_TABLES
+        or missing_table_set == base_missing_table_set | BARNES_ML_TABLES
+    )
+    is_pre_artifact_schema = base_missing_table_set == POST_R4_1_TABLES
+    is_pre_attempt_schema = base_missing_table_set == ANALYSIS_JOB_ATTEMPT_TABLES
+    is_pre_artifact_attempt_schema = base_missing_table_set == (
         POST_R4_1_TABLES | ANALYSIS_JOB_ATTEMPT_TABLES
     )
+    known_base_schema = any(base_missing_table_set == candidate for candidate in (
+        set(), POST_R4_1_TABLES, ANALYSIS_JOB_ATTEMPT_TABLES,
+        POST_R4_1_TABLES | ANALYSIS_JOB_ATTEMPT_TABLES,
+    ))
+    known_table_transition = known_base_schema and (
+        missing_table_set == base_missing_table_set
+        or ml_tables_complete_gap
+    )
     known_lifecycle_gap = (
-        (
-            missing_table_set == ANALYSIS_JOB_ATTEMPT_TABLES
-            or missing_table_set == (
-                POST_R4_1_TABLES | ANALYSIS_JOB_ATTEMPT_TABLES
-            )
+        known_table_transition
+        and set(missing_columns) <= (
+            ANALYSIS_JOB_LIFECYCLE_COLUMNS | ANALYSIS_JOB_ML_COLUMNS
         )
-        and set(missing_columns) <= ANALYSIS_JOB_LIFECYCLE_COLUMNS
     )
     if not user_tables:
         state = "empty"
@@ -229,12 +258,7 @@ def _status_from_connection(connection: Connection) -> DatabaseStatus:
     elif (
         (missing_columns and not known_lifecycle_gap)
         or (
-            missing_table_set
-            and not (
-                is_pre_artifact_schema
-                or is_pre_attempt_schema
-                or is_pre_artifact_attempt_schema
-            )
+            missing_table_set and not known_table_transition
         )
     ):
         state = "unsupported"
@@ -251,9 +275,16 @@ def _status_from_connection(connection: Connection) -> DatabaseStatus:
             state = "ready"
         else:
             state = "revision_mismatch"
-    elif is_pre_artifact_schema or is_pre_attempt_schema or is_pre_artifact_attempt_schema:
+    elif (
+        is_pre_artifact_schema
+        or is_pre_attempt_schema
+        or is_pre_artifact_attempt_schema
+        or (base_missing_table_set == set() and ml_tables_complete_gap)
+    ):
         legacy_missing_indexes = (
-            missing_indexes - ANALYSIS_JOB_LIFECYCLE_INDEXES
+            missing_indexes
+            - ANALYSIS_JOB_LIFECYCLE_INDEXES
+            - ANALYSIS_JOB_ML_INDEXES
         )
         if not (
             legacy_missing_indexes
@@ -270,7 +301,10 @@ def _status_from_connection(connection: Connection) -> DatabaseStatus:
         else:
             compatible_revision = None
 
-        if current is None:
+        if current is None and base_missing_table_set == set() and ml_tables_complete_gap:
+            compatible_revision = "20260801_0004"
+            state = "compatible_unversioned"
+        elif current is None:
             state = (
                 "compatible_unversioned"
                 if compatible_revision is not None
@@ -280,6 +314,9 @@ def _status_from_connection(connection: Connection) -> DatabaseStatus:
             state = "unsupported"
         else:
             state = "revision_mismatch"
+    elif not missing_table_set and not missing_columns:
+        state = "unsupported"
+        compatible_revision = None
     else:
         state = "unsupported"
         compatible_revision = None

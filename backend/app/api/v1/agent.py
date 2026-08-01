@@ -21,6 +21,15 @@ from backend.app.schemas.barnes import (
     BarnesReviewResolveRequest,
     MCPRequest,
 )
+from backend.app.schemas.barnes_ml import (
+    BarnesMlAnnotationConfirmRequest,
+    BarnesMlDatasetCreateRequest,
+    BarnesMlEvaluateRequest,
+    BarnesMlInferenceRequest,
+    BarnesMlPublishRequest,
+    BarnesMlSuggestionRequest,
+    BarnesMlTrainRequest,
+)
 from backend.app.schemas.plotting import PlotRecipe
 from backend.app.schemas.result_curation import ResultCurationUpdate
 from backend.app.schemas.experiment import (
@@ -38,6 +47,15 @@ from backend.app.services.observation_service import ObservationService
 from backend.app.services.workflow_service import WorkflowService
 from backend.app.services.experiment_service import ExperimentService
 from backend.app.services.result_curation_service import ResultCurationService
+from backend.app.services.barnes_ml_service import (
+    BarnesMlService,
+    annotation_payload,
+    dataset_payload,
+    inference_payload,
+    model_payload,
+    _job_payload,
+)
+from backend.app.services.barnes_ml_worker import dispatch_barnes_ml_job
 from backend.app.storage.local import LocalFileStore
 
 router = APIRouter()
@@ -569,6 +587,115 @@ MCP_TOOLS = [
         },
     },
 ]
+
+
+MCP_TOOLS.extend([
+    {
+        "name": "behaviorapp.get_barnes_ml_contract",
+        "description": "读取 Barnes 辅助标定的输入槽位契约和人工确认规则。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"experiment_id": {"type": "integer", "minimum": 1}},
+            "required": ["experiment_id"],
+        },
+    },
+    {
+        "name": "behaviorapp.create_barnes_ml_dataset",
+        "description": "用用户显式选择的 ObservationUnit 创建 Barnes 标定数据集。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "experiment_id": {"type": "integer", "minimum": 1},
+                "name": {"type": "string", "minLength": 1},
+                "observation_unit_ids": {
+                    "type": "array", "items": {"type": "integer"}, "minItems": 1,
+                },
+                "dataset_key": {"type": "string"},
+                "metadata": {"type": "object"},
+            },
+            "required": ["experiment_id", "name", "observation_unit_ids"],
+        },
+    },
+    {
+        "name": "behaviorapp.suggest_barnes_calibration",
+        "description": "生成不会写入正式实验语义的 Barnes 标定建议。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "experiment_id": {"type": "integer", "minimum": 1},
+                "dataset_id": {"type": "integer", "minimum": 1},
+                "algorithm": {"type": "string"},
+            },
+            "required": ["experiment_id", "dataset_id"],
+        },
+    },
+    {
+        "name": "behaviorapp.confirm_barnes_calibration",
+        "description": "确认模型建议并将用户提供的目标洞写入正式 Barnes 标定与 Artifact。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "experiment_id": {"type": "integer", "minimum": 1},
+                "annotation_id": {"type": "integer", "minimum": 1},
+                "calibration": {"type": "object"},
+                "note": {"type": "string"},
+            },
+            "required": ["experiment_id", "annotation_id", "calibration"],
+        },
+    },
+    {
+        "name": "behaviorapp.train_barnes_calibration",
+        "description": "在独立 Barnes ML Worker 中创建标定模型训练任务。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "experiment_id": {"type": "integer", "minimum": 1},
+                "dataset_id": {"type": "integer", "minimum": 1},
+                "model_key": {"type": "string"},
+                "version_label": {"type": "string"},
+            },
+            "required": ["experiment_id", "dataset_id"],
+        },
+    },
+    {
+        "name": "behaviorapp.evaluate_barnes_calibration",
+        "description": "在独立 Barnes ML Worker 中评估模型版本。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "experiment_id": {"type": "integer", "minimum": 1},
+                "model_version_id": {"type": "integer", "minimum": 1},
+            },
+            "required": ["experiment_id", "model_version_id"],
+        },
+    },
+    {
+        "name": "behaviorapp.publish_barnes_calibration",
+        "description": "发布已通过评估的 Barnes 标定模型版本。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "experiment_id": {"type": "integer", "minimum": 1},
+                "model_version_id": {"type": "integer", "minimum": 1},
+                "approval_note": {"type": "string"},
+            },
+            "required": ["experiment_id", "model_version_id"],
+        },
+    },
+    {
+        "name": "behaviorapp.infer_barnes_calibration",
+        "description": "用已发布 Barnes 模型生成待人工确认的标定建议。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "experiment_id": {"type": "integer", "minimum": 1},
+                "model_version_id": {"type": "integer", "minimum": 1},
+                "observation_unit_id": {"type": "integer", "minimum": 1},
+            },
+            "required": ["experiment_id", "model_version_id", "observation_unit_id"],
+        },
+    },
+])
 
 
 def _service() -> BarnesService:
@@ -1212,6 +1339,86 @@ async def _call_tool(
             request,
         )
         return _text_result(result)
+    ml = BarnesMlService(db)
+    if name == "behaviorapp.get_barnes_ml_contract":
+        await ml._experiment(int(arguments["experiment_id"]))
+        return _text_result(ml.contract())
+    if name == "behaviorapp.create_barnes_ml_dataset":
+        request = BarnesMlDatasetCreateRequest.model_validate(arguments)
+        dataset = await ml.create_dataset(
+            int(arguments["experiment_id"]),
+            name=request.name,
+            observation_unit_ids=request.observation_unit_ids,
+            dataset_key=request.dataset_key,
+            annotation_kind=request.annotation_kind,
+            metadata=request.metadata,
+            created_by=None,
+        )
+        await db.commit()
+        return _text_result(dataset_payload(dataset))
+    if name == "behaviorapp.suggest_barnes_calibration":
+        request = BarnesMlSuggestionRequest.model_validate(arguments)
+        dataset = await ml.suggest_annotations(
+            int(arguments["experiment_id"]),
+            int(arguments["dataset_id"]),
+            algorithm=request.algorithm,
+        )
+        await db.commit()
+        return _text_result(dataset_payload(dataset))
+    if name == "behaviorapp.confirm_barnes_calibration":
+        request = BarnesMlAnnotationConfirmRequest.model_validate(arguments)
+        annotation = await ml.confirm_annotation(
+            int(arguments["experiment_id"]),
+            int(arguments["annotation_id"]),
+            calibration_payload=request.calibration.model_dump(),
+            note=request.note,
+            confirmed_by=None,
+        )
+        return _text_result(annotation_payload(annotation))
+    if name == "behaviorapp.train_barnes_calibration":
+        request = BarnesMlTrainRequest.model_validate(arguments)
+        model, job = await ml.create_training_job(
+            int(arguments["experiment_id"]),
+            dataset_id=request.dataset_id,
+            model_key=request.model_key,
+            version_label=request.version_label,
+            model_type=request.model_type,
+            created_by=None,
+        )
+        await db.commit()
+        dispatch_barnes_ml_job(job.id)
+        return _text_result({"model": model_payload(model), "job": _job_payload(job)})
+    if name == "behaviorapp.evaluate_barnes_calibration":
+        request = BarnesMlEvaluateRequest.model_validate(arguments)
+        model, job = await ml.create_evaluation_job(
+            int(arguments["experiment_id"]),
+            model_version_id=request.model_version_id,
+            created_by=None,
+        )
+        await db.commit()
+        dispatch_barnes_ml_job(job.id)
+        return _text_result({"model": model_payload(model), "job": _job_payload(job)})
+    if name == "behaviorapp.publish_barnes_calibration":
+        request = BarnesMlPublishRequest.model_validate(arguments)
+        model = await ml.publish_model(
+            int(arguments["experiment_id"]),
+            model_version_id=request.model_version_id,
+            published_by=None,
+            approval_note=request.approval_note,
+        )
+        await db.commit()
+        return _text_result(model_payload(model))
+    if name == "behaviorapp.infer_barnes_calibration":
+        request = BarnesMlInferenceRequest.model_validate(arguments)
+        run, job = await ml.create_inference_job(
+            int(arguments["experiment_id"]),
+            model_version_id=request.model_version_id,
+            observation_unit_id=request.observation_unit_id,
+            created_by=None,
+        )
+        await db.commit()
+        dispatch_barnes_ml_job(job.id)
+        return _text_result({"inference": inference_payload(run), "job": _job_payload(job)})
     return _error_result(f"未知工具: {name}")
 
 

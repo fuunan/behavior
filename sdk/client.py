@@ -77,6 +77,10 @@ class BehaviorAppClient:
         return _BarnesAPI(self._client)
 
     @property
+    def ml(self):
+        return _MlAPI(self._client)
+
+    @property
     def agent(self):
         return _AgentAPI(self._client)
 
@@ -918,6 +922,199 @@ class _BarnesAPI:
 
     def results(self, experiment_id: int) -> dict:
         r = self._c.get(f"/api/v1/barnes/experiments/{experiment_id}/results")
+        r.raise_for_status()
+        return r.json()
+
+    @property
+    def ml(self):
+        return _BarnesMLAPI(self._c)
+
+
+class _MlAPI:
+    """ML control-plane methods shared by the web and Agent contracts."""
+
+    def __init__(self, client: httpx.Client):
+        self._c = client
+
+    def capabilities(self) -> dict:
+        r = self._c.get("/api/v1/ml/capabilities")
+        r.raise_for_status()
+        return r.json()
+
+    def workers(self) -> list[dict]:
+        r = self._c.get("/api/v1/ml/workers")
+        r.raise_for_status()
+        return r.json()
+
+    def register_worker(
+        self,
+        worker_key: str,
+        runtime_id: str = "builtin-cpu",
+        runtime_version: str = "1",
+        task_types: list[str] | None = None,
+        capabilities: dict | None = None,
+    ) -> dict:
+        r = self._c.post("/api/v1/ml/workers/register", json={
+            "worker_key": worker_key,
+            "runtime_id": runtime_id,
+            "runtime_version": runtime_version,
+            "task_types": task_types or [
+                "barnes.calibration.train",
+                "barnes.calibration.evaluate",
+                "barnes.calibration.infer",
+            ],
+            "capabilities": capabilities or {},
+        })
+        r.raise_for_status()
+        return r.json()
+
+    def job(self, job_id: int) -> dict:
+        r = self._c.get(f"/api/v1/ml/jobs/{job_id}")
+        r.raise_for_status()
+        return r.json()
+
+
+class _BarnesMLAPI:
+    """Barnes auxiliary calibration Dataset/Annotation/Model API."""
+
+    def __init__(self, client: httpx.Client):
+        self._c = client
+
+    def contract(self, experiment_id: int) -> dict:
+        r = self._c.get(f"/api/v1/barnes/experiments/{experiment_id}/ml/contract")
+        r.raise_for_status()
+        return r.json()
+
+    def create_dataset(
+        self,
+        experiment_id: int,
+        name: str,
+        observation_unit_ids: list[int],
+        *,
+        dataset_key: str = "barnes-calibration",
+        metadata: dict | None = None,
+    ) -> dict:
+        r = self._c.post(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/datasets",
+            json={
+                "name": name,
+                "observation_unit_ids": observation_unit_ids,
+                "dataset_key": dataset_key,
+                "metadata": metadata or {},
+            },
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def dataset(self, experiment_id: int, dataset_id: int) -> dict:
+        r = self._c.get(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/datasets/{dataset_id}"
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def suggest(self, experiment_id: int, dataset_id: int, algorithm: str = "builtin-barnes-calibration-v1") -> dict:
+        r = self._c.post(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/datasets/{dataset_id}/suggestions",
+            json={"algorithm": algorithm},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def freeze(self, experiment_id: int, dataset_id: int) -> dict:
+        r = self._c.post(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/datasets/{dataset_id}/freeze"
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def confirm_annotation(
+        self,
+        experiment_id: int,
+        annotation_id: int,
+        calibration: dict,
+        note: str = "",
+    ) -> dict:
+        r = self._c.post(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/annotations/{annotation_id}/confirm",
+            json={"calibration": calibration, "note": note},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def train(
+        self,
+        experiment_id: int,
+        dataset_id: int,
+        *,
+        model_key: str = "barnes-calibration",
+        version_label: str = "v1",
+        model_type: str = "barnes-calibration-heuristic",
+    ) -> dict:
+        r = self._c.post(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/models/train",
+            json={
+                "dataset_id": dataset_id,
+                "model_key": model_key,
+                "version_label": version_label,
+                "model_type": model_type,
+            },
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def evaluate(self, experiment_id: int, model_version_id: int) -> dict:
+        r = self._c.post(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/models/{model_version_id}/evaluate",
+            json={"model_version_id": model_version_id},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def publish(self, experiment_id: int, model_version_id: int, approval_note: str = "") -> dict:
+        r = self._c.post(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/models/{model_version_id}/publish",
+            json={"model_version_id": model_version_id, "approval_note": approval_note},
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def infer(self, experiment_id: int, model_version_id: int, observation_unit_id: int) -> dict:
+        r = self._c.post(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/inference",
+            json={
+                "model_version_id": model_version_id,
+                "observation_unit_id": observation_unit_id,
+            },
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def inference(self, experiment_id: int, inference_id: int) -> dict:
+        r = self._c.get(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/inference/{inference_id}"
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def model(self, experiment_id: int, model_version_id: int) -> dict:
+        r = self._c.get(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/models/{model_version_id}"
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def job(self, experiment_id: int, job_id: int) -> dict:
+        r = self._c.get(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/jobs/{job_id}"
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def cancel(self, experiment_id: int, job_id: int) -> dict:
+        r = self._c.post(
+            f"/api/v1/barnes/experiments/{experiment_id}/ml/jobs/{job_id}/cancel"
+        )
         r.raise_for_status()
         return r.json()
 

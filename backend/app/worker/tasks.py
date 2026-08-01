@@ -24,6 +24,17 @@ def run_analysis_batch(self, batch_id: int):
     return {"batch_id": int(batch_id), "ok": True}
 
 
+@app.task(bind=True, name="ml.barnes_calibration")
+def run_barnes_ml_job(self, job_id: int):
+    """Execute one Barnes ML control-plane job in the separate worker process."""
+    from backend.app.services.barnes_ml_service import execute_barnes_ml_job
+
+    logger.info("Barnes ML job start: job=%s", job_id)
+    asyncio.run(execute_barnes_ml_job(int(job_id)))
+    logger.info("Barnes ML job complete: job=%s", job_id)
+    return {"job_id": int(job_id), "ok": True}
+
+
 @app.task(bind=True, name="pipeline.split")
 def split_video(self, experiment_id: int, raw_video_path: str, output_dir: str):
     """分割原始视频 → 象限子视频"""
