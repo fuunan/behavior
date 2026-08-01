@@ -670,3 +670,16 @@ PostgreSQL 17.10 的任务专用临时实例补齐真实数据库门禁：完整
 实例和临时目录已在验证后清理。用户于 2026-08-01 明确同意验收，R4.1 可以创建
 accepted 标签并进入 R4.2；该验收不授权迁移、stamp 或修改正式数据库。详细报告见
 `docs/R4_1_DATABASE_MIGRATION_USER_ACCEPTANCE_2026-07-30.md`。
+
+## 22. R4.2 架构准备交接（2026-08-01）
+
+R4.1 验收提交为 `ad7df03`，本地 annotated tag 为
+`refactor-r4.1-accepted-2026-08-01`。R4.2 已完成只读写入点调查并冻结实施边界：先建立
+Artifact/typed binding/lineage schema 和受控本地存储，再依次接入预处理、追踪分析与
+绘图影子写入；旧路径、manifest、REST、SDK 和 MCP 契约保持不变。
+
+R4.2 只登记新生成的不可变实际文件，不把可变 `workflow_manifest.json` 或可编辑标定
+模板当作 Artifact，虚拟预处理输出也不复制成伪受管文件。固定发布协议为同目录临时写入、
+校验、原子发布、同一业务事务登记，失败时补偿删除本次发布文件。任何实现和测试仍只使用
+隔离新库与临时目录，不得迁移、stamp 或修改正式数据库。完整计划见
+`docs/R4_2_ARTIFACT_REGISTRY_PLAN_2026-08-01.md`；下一项任务是 R4.2-A 安全底座。
