@@ -42,6 +42,26 @@ POST_R4_1_TABLES = {
     "artifact_lineage",
     "artifacts",
 }
+# 0004 adds the persistent analysis-job lease table.  Historical 0001/0002
+# databases are still safe to stamp at their known revision and upgrade
+# explicitly; the extra table/columns must not turn that supported path into
+# an unknown-schema failure.
+ANALYSIS_JOB_ATTEMPT_TABLES = {"analysis_job_attempts"}
+ANALYSIS_JOB_LIFECYCLE_COLUMNS = {
+    "analysis_jobs.worker_id",
+    "analysis_jobs.lease_token_hash",
+    "analysis_jobs.lease_expires_at",
+    "analysis_jobs.heartbeat_at",
+    "analysis_jobs.cancel_requested",
+    "analysis_jobs.max_attempts",
+    "analysis_jobs.output_artifact_ids",
+    "analysis_jobs.checkpoint_json",
+    "analysis_jobs.started_at",
+    "analysis_jobs.completed_at",
+}
+ANALYSIS_JOB_LIFECYCLE_INDEXES = {
+    "analysis_jobs.ix_analysis_jobs_lease_expires_at",
+}
 
 LEGACY_MISSING_INDEXES = {
     "analysis_results.ix_analysis_results_experiment_record_id",
@@ -190,11 +210,32 @@ def _status_from_connection(connection: Connection) -> DatabaseStatus:
 
     missing_table_set = set(missing_tables)
     is_pre_artifact_schema = missing_table_set == POST_R4_1_TABLES
+    is_pre_attempt_schema = missing_table_set == ANALYSIS_JOB_ATTEMPT_TABLES
+    is_pre_artifact_attempt_schema = missing_table_set == (
+        POST_R4_1_TABLES | ANALYSIS_JOB_ATTEMPT_TABLES
+    )
+    known_lifecycle_gap = (
+        (
+            missing_table_set == ANALYSIS_JOB_ATTEMPT_TABLES
+            or missing_table_set == (
+                POST_R4_1_TABLES | ANALYSIS_JOB_ATTEMPT_TABLES
+            )
+        )
+        and set(missing_columns) <= ANALYSIS_JOB_LIFECYCLE_COLUMNS
+    )
     if not user_tables:
         state = "empty"
         compatible_revision = None
-    elif missing_columns or (
-        missing_table_set and not is_pre_artifact_schema
+    elif (
+        (missing_columns and not known_lifecycle_gap)
+        or (
+            missing_table_set
+            and not (
+                is_pre_artifact_schema
+                or is_pre_attempt_schema
+                or is_pre_artifact_attempt_schema
+            )
+        )
     ):
         state = "unsupported"
         compatible_revision = None
@@ -210,15 +251,18 @@ def _status_from_connection(connection: Connection) -> DatabaseStatus:
             state = "ready"
         else:
             state = "revision_mismatch"
-    elif is_pre_artifact_schema:
+    elif is_pre_artifact_schema or is_pre_attempt_schema or is_pre_artifact_attempt_schema:
+        legacy_missing_indexes = (
+            missing_indexes - ANALYSIS_JOB_LIFECYCLE_INDEXES
+        )
         if not (
-            missing_indexes
+            legacy_missing_indexes
             or missing_unique_constraints
             or missing_foreign_keys
         ):
             compatible_revision = PRE_ARTIFACT_REGISTRY_REVISION
         elif (
-            missing_indexes <= LEGACY_MISSING_INDEXES
+            legacy_missing_indexes <= LEGACY_MISSING_INDEXES
             and missing_unique_constraints <= LEGACY_MISSING_UNIQUES
             and missing_foreign_keys <= LEGACY_MISSING_FOREIGN_KEYS
         ):

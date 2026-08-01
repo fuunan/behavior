@@ -29,3 +29,41 @@ class AnalysisJobUpdate(BaseModel):
     analysis_id: str | None = None
     error_code: str | None = None
     error_message: str | None = None
+
+
+class AnalysisJobClaimRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=120)
+    lease_seconds: int = Field(default=120, ge=10, le=3600)
+
+
+class AnalysisJobHeartbeatRequest(BaseModel):
+    attempt_id: int
+    lease_token: str = Field(min_length=16)
+    lease_seconds: int = Field(default=120, ge=10, le=3600)
+
+
+class AnalysisJobProgressRequest(BaseModel):
+    attempt_id: int
+    lease_token: str = Field(min_length=16)
+    progress: int = Field(ge=0, le=100)
+    current_stage: str = Field(min_length=1, max_length=60)
+    checkpoint: dict[str, Any] = Field(default_factory=dict)
+
+
+class AnalysisJobCompleteRequest(BaseModel):
+    attempt_id: int
+    lease_token: str = Field(min_length=16)
+    output_artifact_ids: list[int] = Field(default_factory=list)
+
+
+class AnalysisJobCancelRequest(BaseModel):
+    attempt_id: int
+    lease_token: str = Field(min_length=16)
+
+
+class AnalysisJobFailRequest(BaseModel):
+    attempt_id: int
+    lease_token: str = Field(min_length=16)
+    error_code: str = Field(min_length=1, max_length=80)
+    error_message: str = Field(min_length=1)
+    retry: bool = True

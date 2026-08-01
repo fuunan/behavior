@@ -13,15 +13,28 @@ from sqlalchemy.orm import selectinload
 from backend.app.api.deps import get_current_user
 from backend.app.models.base import async_session, get_db
 from backend.app.models.experiment import Experiment, ExperimentMouse
-from backend.app.models.analysis_batch import AnalysisBatch, AnalysisJob
+from backend.app.models.analysis_batch import AnalysisBatch, AnalysisJob, AnalysisJobAttempt
 from backend.app.models.mouse import Mouse
 from backend.app.models.user import User
-from backend.app.schemas.analysis_batch import AnalysisBatchCreate, AnalysisJobUpdate
+from backend.app.schemas.analysis_batch import (
+    AnalysisBatchCreate,
+    AnalysisJobCancelRequest,
+    AnalysisJobClaimRequest,
+    AnalysisJobCompleteRequest,
+    AnalysisJobFailRequest,
+    AnalysisJobHeartbeatRequest,
+    AnalysisJobProgressRequest,
+    AnalysisJobUpdate,
+)
 from backend.app.config import get_settings
 from backend.app.services.analysis_run_service import AnalysisRunCoordinator
 from backend.app.services.observation_service import ObservationService
 from backend.app.pipeline.gpu_ops import torch_cuda_status
 from backend.app.pipeline.tracker import TrackingCanceled
+from backend.app.services.analysis_job_lifecycle_service import (
+    AnalysisJobLeaseError,
+    AnalysisJobLifecycleService,
+)
 
 _RUNNING_BATCHES: dict[int, asyncio.Task] = {}
 _CANCEL_EVENTS: dict[int, threading.Event] = {}
@@ -52,7 +65,36 @@ def _job_payload(job: AnalysisJob) -> dict[str, Any]:
         "error_code": job.error_code,
         "error_message": job.error_message,
         "attempt": job.attempt,
+        "worker_id": job.worker_id,
+        "lease_expires_at": job.lease_expires_at,
+        "heartbeat_at": job.heartbeat_at,
+        "cancel_requested": job.cancel_requested,
+        "max_attempts": job.max_attempts,
+        "output_artifact_ids": job.output_artifact_ids or [],
+        "checkpoint": job.checkpoint_json or {},
+        "started_at": job.started_at,
+        "completed_at": job.completed_at,
+        "attempts": [
+            {
+                "id": item.id,
+                "attempt_number": item.attempt_number,
+                "status": item.status,
+                "worker_id": item.worker_id,
+                "lease_expires_at": item.lease_expires_at,
+                "progress": item.progress,
+                "current_stage": item.current_stage,
+                "error_code": item.error_code,
+                "error_message": item.error_message,
+                "started_at": item.started_at,
+                "completed_at": item.completed_at,
+            }
+            for item in getattr(job, "attempts", [])
+        ],
     }
+
+
+def _lease_error(error: AnalysisJobLeaseError) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": error.code, "message": error.message})
 
 
 def _batch_payload(batch: AnalysisBatch) -> dict[str, Any]:
@@ -221,19 +263,23 @@ async def _run_batch(batch_id: int) -> None:
         batch.status = "running"
         batch.started_at = batch.started_at or _now()
         await db.commit()
+        lifecycle = AnalysisJobLifecycleService(db)
         for job in batch.jobs:
             if job.status not in {"queued", "failed"}:
                 continue
-            job.status = "tracking"
-            job.current_stage = "tracking"
-            job.progress = 0
-            job.attempt += 1
+            job, attempt, lease_token = await lifecycle.claim(
+                job.id,
+                worker_id=f"local-scheduler:{batch_id}",
+            )
+            attempt_id = attempt.id
             await db.commit()
             try:
                 await _run_job(db, batch, job)
-                job.status = "completed"
-                job.current_stage = "completed"
-                job.progress = 100
+                job = await lifecycle.complete(
+                    job.id,
+                    attempt_id,
+                    lease_token,
+                )
                 gpu_used = job.requested_backend == "cuda_opencv"
                 job.actual_backend = "cuda_cupy" if gpu_used else "cpu_opencv"
                 _, device_info = torch_cuda_status()
@@ -245,6 +291,14 @@ async def _run_batch(batch_id: int) -> None:
                 job_id = job.id
                 await db.rollback()
                 job = await db.get(AnalysisJob, job_id)
+                try:
+                    job = await lifecycle.cancel(
+                        job_id,
+                        attempt_id,
+                        lease_token,
+                    )
+                except AnalysisJobLeaseError:
+                    job = await db.get(AnalysisJob, job_id)
                 job.status = "canceled"
                 job.current_stage = "canceled"
                 job.error_code = "USER_CANCELED"
@@ -253,12 +307,21 @@ async def _run_batch(batch_id: int) -> None:
                 job_id = job.id
                 await db.rollback()
                 job = await db.get(AnalysisJob, job_id)
-                job.status = "failed"
-                job.current_stage = "failed"
-                job.progress = 100
-                job.actual_backend = "cpu_opencv"
-                job.device_info = {"mode": "local-scheduler"}
-                job.error_message = str(error)
+                try:
+                    job = await lifecycle.fail(
+                        job_id,
+                        attempt_id,
+                        lease_token,
+                        error_code="ANALYSIS_FAILED",
+                        error_message=str(error),
+                        retry=False,
+                    )
+                except AnalysisJobLeaseError:
+                    job = await db.get(AnalysisJob, job_id)
+                if job is not None:
+                    job.progress = 100
+                    job.actual_backend = "cpu_opencv"
+                    job.device_info = {"mode": "local-scheduler"}
             await db.commit()
             _CANCEL_EVENTS.pop(job.id, None)
         batch = (await db.execute(
@@ -422,6 +485,14 @@ async def update_job(
     user: User = Depends(get_current_user),
 ):
     job = await db.get(AnalysisJob, job_id)
+    if job is not None and job.lease_token_hash is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "LEASED_JOB_REQUIRES_WORKER_PROTOCOL",
+                "message": "leased jobs must be updated through the worker lifecycle API",
+            },
+        )
     if job is None or job.batch_id != batch_id:
         raise HTTPException(status_code=404, detail="批量任务不存在")
     job.status = request.status
@@ -457,13 +528,13 @@ async def cancel_batch(
     batch = await db.get(AnalysisBatch, batch_id)
     if batch is None:
         raise HTTPException(status_code=404, detail="批量分析计划不存在")
+    lifecycle = AnalysisJobLifecycleService(db)
     for job in batch.jobs:
         if (
             job.status in {"queued", "running", "tracking"}
             and job.current_stage not in {"analyzing", "persisting"}
         ):
-            job.status = "canceled"
-            job.current_stage = "canceled"
+            await lifecycle.request_cancel(job.id)
             _CANCEL_EVENTS.setdefault(job.id, threading.Event()).set()
     active_jobs = [
         job for job in batch.jobs
@@ -495,6 +566,11 @@ async def retry_failed(
         job.status = "queued"
         job.progress = 0
         job.current_stage = "queued"
+        job.cancel_requested = False
+        job.worker_id = None
+        job.lease_token_hash = None
+        job.lease_expires_at = None
+        job.error_code = None
         job.error_message = None
     batch.status = "queued"
     batch.completed_at = None
@@ -503,9 +579,160 @@ async def retry_failed(
     return _batch_payload(batch)
 
 
+@router.post("/jobs/{job_id}/claim", summary="Worker 领取一个分析任务租约")
+async def claim_job(
+    job_id: int,
+    request: AnalysisJobClaimRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        job, attempt, token = await AnalysisJobLifecycleService(db).claim(
+            job_id,
+            worker_id=request.worker_id,
+            lease_seconds=request.lease_seconds,
+        )
+        return {
+            "job": _job_payload(job),
+            "attempt_id": attempt.id,
+            "attempt_number": attempt.attempt_number,
+            "lease_token": token,
+            "lease_expires_at": attempt.lease_expires_at,
+        }
+    except AnalysisJobLeaseError as error:
+        raise _lease_error(error) from error
+
+
+@router.post("/jobs/{job_id}/heartbeat", summary="Worker 续租分析任务")
+async def heartbeat_job(
+    job_id: int,
+    request: AnalysisJobHeartbeatRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        attempt = await AnalysisJobLifecycleService(db).heartbeat(
+            job_id,
+            request.attempt_id,
+            request.lease_token,
+            lease_seconds=request.lease_seconds,
+        )
+        return {
+            "attempt_id": attempt.id,
+            "lease_expires_at": attempt.lease_expires_at,
+            "heartbeat_at": attempt.heartbeat_at,
+        }
+    except AnalysisJobLeaseError as error:
+        raise _lease_error(error) from error
+
+
+@router.post("/jobs/{job_id}/progress", summary="Worker 上报分析任务进度")
+async def progress_job(
+    job_id: int,
+    request: AnalysisJobProgressRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        attempt = await AnalysisJobLifecycleService(db).progress(
+            job_id,
+            request.attempt_id,
+            request.lease_token,
+            progress=request.progress,
+            current_stage=request.current_stage,
+            checkpoint=request.checkpoint,
+        )
+        return {"attempt_id": attempt.id, "progress": attempt.progress, "current_stage": attempt.current_stage}
+    except AnalysisJobLeaseError as error:
+        raise _lease_error(error) from error
+
+
+@router.post("/jobs/{job_id}/complete", summary="Worker 完成分析任务")
+async def complete_job(
+    job_id: int,
+    request: AnalysisJobCompleteRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        job = await AnalysisJobLifecycleService(db).complete(
+            job_id,
+            request.attempt_id,
+            request.lease_token,
+            output_artifact_ids=request.output_artifact_ids,
+        )
+        return _job_payload(job)
+    except AnalysisJobLeaseError as error:
+        raise _lease_error(error) from error
+
+
+@router.post("/jobs/{job_id}/fail", summary="Worker 报告分析任务失败")
+async def fail_job(
+    job_id: int,
+    request: AnalysisJobFailRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        job = await AnalysisJobLifecycleService(db).fail(
+            job_id,
+            request.attempt_id,
+            request.lease_token,
+            error_code=request.error_code,
+            error_message=request.error_message,
+            retry=request.retry,
+        )
+        return _job_payload(job)
+    except AnalysisJobLeaseError as error:
+        raise _lease_error(error) from error
+
+
+@router.post("/jobs/{job_id}/cancel", summary="Worker 完成取消分析任务")
+async def cancel_job(
+    job_id: int,
+    request: AnalysisJobCancelRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        job = await AnalysisJobLifecycleService(db).cancel(
+            job_id,
+            request.attempt_id,
+            request.lease_token,
+        )
+        return _job_payload(job)
+    except AnalysisJobLeaseError as error:
+        raise _lease_error(error) from error
+
+
+@router.post("/jobs/{job_id}/cancel-request", summary="请求取消分析任务")
+async def cancel_job_request(
+    job_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    try:
+        job = await AnalysisJobLifecycleService(db).request_cancel(job_id)
+        return _job_payload(job)
+    except AnalysisJobLeaseError as error:
+        raise _lease_error(error) from error
+
+
+@router.post("/recover-expired", summary="回收过期分析任务租约")
+async def recover_expired_jobs(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    jobs = await AnalysisJobLifecycleService(db).recover_expired()
+    return {"recovered": [_job_payload(job) for job in jobs]}
+
+
 async def recover_batches() -> None:
     """恢复运行任务，并升级旧版等待复核的成功任务。"""
     async with async_session() as db:
+        expired_jobs = await AnalysisJobLifecycleService(db).recover_expired()
+        if expired_jobs:
+            await db.commit()
         legacy_batches = list((await db.execute(
             select(AnalysisBatch).options(selectinload(AnalysisBatch.jobs)).where(
                 AnalysisBatch.status.in_(["review_pending", "completed"])
