@@ -256,3 +256,37 @@ binding、lineage 和文件发布统一 commit；失败时只补偿本次文件�
 
 现有范式、分配、追踪、绘图、REST、SDK 和 MCP 契约未改变；正式数据库和历史文件未
 连接、迁移或修改。
+
+## 13. R4.2-C 候选结果（2026-08-01）
+
+删除兼容修正提交为 `bfba0eb`：Artifact 的项目、实验、逐鼠实验记录和创建者作用域在
+旧主体删除后使用 `SET NULL` 保留审计记录；四类 typed binding 在旧主体删除后使用
+`CASCADE` 删除绑定，但不删除 Artifact。
+
+绘图 shadow 写入提交为 `f6de878`。一次 render 的 figure、data CSV、recipe JSON 和
+statistics JSON 作为同一 registry 批次发布，每个实际文件单独登记并绑定原
+`FigureArtifact`；可可靠定位的来源 AnalysisResult Artifact 建立 `derived_from` lineage。
+原下载、列表、绝对 `file_path` 和 `FigureArtifact` 响应不变。删除数据集仍删除原物理
+文件，同时保留并明确失效 shadow Artifact、清理 typed binding。
+
+追踪/分析 shadow 写入提交为 `9d75fb2`。新生成的自动追踪 CSV、分析 review CSV、
+本次自动追踪实际使用的 calibration mask 快照和 `indicator.csv` 分别登记；绑定来自
+正式 AnalysisResult 和 ObservationUnit，只有 ObservationUnit 明确持有
+`preprocess_output_id` 且本次确为自动追踪时才建立输入 lineage。manifest、旧 review
+路径和 indicator 载体继续兼容。registry stage/commit 失败会补偿受管副本、回滚正式
+结果，并逐字恢复本次运行前的 manifest/indicator，删除本次新 review/自动追踪文件。
+
+轨迹预览和热图当前由 REST 请求在内存中动态编码，不存在持久文件；R4.2 不为它们伪造
+Artifact。未来若改为持久输出，应按第 6.1 节逐文件登记。注入其他 LocalFileStore 的
+旧工作流文件也只作为外部兼容载体跳过，当前 registry 不读取或冒充受管文件。
+
+验证结果：
+
+- 分析 shadow 专属测试：`4 passed`；绘图 shadow 与旧绘图联合测试：`8 passed`；
+- 仓库级 pytest：`246 passed, 4 skipped, 1 warning`；
+- PostgreSQL 17.10 全新临时实例：空库升级至 `20260801_0003`、`alembic check` 和
+  Artifact 三表检查通过；端口关闭且临时目录清零；
+- Web 生产构建通过（仅保留既有 chunk 大小警告）；Playwright 全量：`5 passed`。
+
+R4.2-C 仍为候选结果，尚未创建用户验收标签。正式数据库、历史 Artifact 和正式文件均
+未连接、迁移、回填或修改。
