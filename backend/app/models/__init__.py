@@ -17,6 +17,7 @@ from backend.app.models.preprocessing import (
 from backend.app.models.pipeline_config import PipelineConfig
 from backend.app.models.analysis_batch import AnalysisBatch, AnalysisJob
 from backend.app.models.result_curation import MouseParadigmResultProfile
+from backend.app.models.artifact import Artifact, ArtifactBinding, ArtifactLineage
 
 __all__ = [
     "Base", "TimestampMixin", "get_db",
@@ -31,4 +32,5 @@ __all__ = [
     "PipelineConfig",
     "AnalysisBatch", "AnalysisJob",
     "MouseParadigmResultProfile",
+    "Artifact", "ArtifactBinding", "ArtifactLineage",
 ]

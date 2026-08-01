@@ -21,3 +21,7 @@ class AbstractFileStore(ABC):
     @abstractmethod
     def delete(self, store_key: str) -> bool:
         ...
+
+    @abstractmethod
+    def ensure_dir(self, store_key: str) -> Path:
+        ...

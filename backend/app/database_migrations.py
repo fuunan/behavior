@@ -30,6 +30,18 @@ from backend.app.models import Base
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ALEMBIC_CONFIG_PATH = PROJECT_ROOT / "alembic.ini"
 LEGACY_BASELINE_REVISION = "20260730_0001"
+PRE_ARTIFACT_REGISTRY_REVISION = "20260730_0002"
+
+# Unversioned compatibility detection must remain pinned to the schemas that
+# existed before R4.2.  Comparing an historical database directly with the
+# evolving Base.metadata would make every later additive migration look like
+# an unknown/unsafe legacy schema.  Update this explicit transition manifest
+# whenever a later revision adds tables that are absent at the frozen baseline.
+POST_R4_1_TABLES = {
+    "artifact_bindings",
+    "artifact_lineage",
+    "artifacts",
+}
 
 LEGACY_MISSING_INDEXES = {
     "analysis_results.ix_analysis_results_experiment_record_id",
@@ -176,13 +188,17 @@ def _status_from_connection(connection: Connection) -> DatabaseStatus:
             expected_foreign_keys - actual_foreign_keys
         )
 
+    missing_table_set = set(missing_tables)
+    is_pre_artifact_schema = missing_table_set == POST_R4_1_TABLES
     if not user_tables:
         state = "empty"
         compatible_revision = None
-    elif missing_tables or missing_columns:
+    elif missing_columns or (
+        missing_table_set and not is_pre_artifact_schema
+    ):
         state = "unsupported"
         compatible_revision = None
-    elif not (
+    elif not missing_table_set and not (
         missing_indexes
         or missing_unique_constraints
         or missing_foreign_keys
@@ -194,14 +210,28 @@ def _status_from_connection(connection: Connection) -> DatabaseStatus:
             state = "ready"
         else:
             state = "revision_mismatch"
-    elif (
-        missing_indexes <= LEGACY_MISSING_INDEXES
-        and missing_unique_constraints <= LEGACY_MISSING_UNIQUES
-        and missing_foreign_keys <= LEGACY_MISSING_FOREIGN_KEYS
-    ):
-        compatible_revision = LEGACY_BASELINE_REVISION
+    elif is_pre_artifact_schema:
+        if not (
+            missing_indexes
+            or missing_unique_constraints
+            or missing_foreign_keys
+        ):
+            compatible_revision = PRE_ARTIFACT_REGISTRY_REVISION
+        elif (
+            missing_indexes <= LEGACY_MISSING_INDEXES
+            and missing_unique_constraints <= LEGACY_MISSING_UNIQUES
+            and missing_foreign_keys <= LEGACY_MISSING_FOREIGN_KEYS
+        ):
+            compatible_revision = LEGACY_BASELINE_REVISION
+        else:
+            compatible_revision = None
+
         if current is None:
-            state = "compatible_unversioned"
+            state = (
+                "compatible_unversioned"
+                if compatible_revision is not None
+                else "unsupported"
+            )
         elif current == head:
             state = "unsupported"
         else:

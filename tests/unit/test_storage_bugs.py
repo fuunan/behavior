@@ -15,7 +15,7 @@ from pathlib import Path
 
 
 class TestLocalFileStorePathTraversal:
-    """ST-01: LocalFileStore 路径遍历漏洞"""
+    """ST-01: LocalFileStore 必须拒绝路径遍历。"""
 
     @pytest.fixture
     def safe_store(self, tmp_path):
@@ -24,8 +24,7 @@ class TestLocalFileStorePathTraversal:
         return LocalFileStore(str(tmp_path / "safe_root"))
 
     def test_path_traversal_with_dotdot(self, safe_store):
-        """⚠️ 严重: ../../ 可逃逸存储根目录"""
-        # 构造路径遍历攻击
+        """所有包含父目录跳转的 key 都被稳定拒绝。"""
         malicious_keys = [
             "../../etc/passwd",
             "../../../tmp/evil_file",
@@ -33,61 +32,37 @@ class TestLocalFileStorePathTraversal:
             "./../../secret",
         ]
         for key in malicious_keys:
-            result_path = safe_store.root / key
-            # 检查结果路径是否在安全根目录之外
-            resolved = result_path.resolve()
-            root_resolved = safe_store.root.resolve()
-
-            is_outside = not str(resolved).startswith(str(root_resolved))
-            assert is_outside, f"⚠️ 路径遍历漏洞: '{key}' 可逃逸到 {resolved}（根目录: {root_resolved}）"
+            with pytest.raises(ValueError, match="invalid_storage_key"):
+                safe_store.get_path(key)
 
     def test_path_traversal_get_path_leaks_info(self, safe_store):
-        """路径遍历可泄露系统文件信息"""
+        """get_path 不得探测根目录外文件。"""
         malicious_keys = [
             "../../etc/passwd",
             "/etc/passwd",  # 绝对路径
         ]
         for key in malicious_keys:
-            # get_path 会检查系统文件是否存在！
-            result = safe_store.get_path(key)
-            resolved = (safe_store.root / key).resolve()
-            # 如果系统文件存在，get_path 会返回它的路径
-            if resolved.exists():
-                assert result is not None, f"⚠️ get_path泄露: '{key}' 返回了 {result}"
+            with pytest.raises(ValueError, match="invalid_storage_key"):
+                safe_store.get_path(key)
 
     def test_path_traversal_save_writes_outside_root(self, safe_store, tmp_path):
-        """save() 可在根目录外写入文件"""
-        # 创建一个临时文件作为 source
+        """save 不得在根目录外写入文件。"""
         src = tmp_path / "source.txt"
         src.write_text("malicious content")
-
-        # 尝试写入根目录外
         malicious_key = "../../evil_outside.txt"
-        try:
-            dest = safe_store.root / malicious_key
-            dest_resolved = dest.resolve()
-            root_resolved = safe_store.root.resolve()
-
-            # 计算实际目标路径
-            outside = not str(dest_resolved).startswith(str(root_resolved))
-            if outside:
-                # ⚠️ 实际上 save() 会执行 shutil.copy2(src, dest)
-                # 由于 Path 拼接不做校验，dest 会指向根目录外
-                assert outside, f"⚠️ 路径遍历写入: dest={dest_resolved}"
-        except Exception:
-            pass  # 如果目录不存在会失败，但漏洞仍存在
+        with pytest.raises(ValueError, match="invalid_storage_key"):
+            safe_store.save(str(src), malicious_key)
+        assert not (tmp_path.parent / "evil_outside.txt").exists()
 
     def test_path_traversal_delete_can_remove_system_files(self, safe_store):
-        """delete() 可删除根目录外的文件"""
+        """delete 不得解析或删除根目录外文件。"""
         malicious_keys = [
             "../../important_file",
             "../../../tmp/critical_data",
         ]
         for key in malicious_keys:
-            target = (safe_store.root / key).resolve()
-            root_resolved = safe_store.root.resolve()
-            outside = not str(target).startswith(str(root_resolved))
-            assert outside, f"⚠️ delete()路径遍历: '{key}' 可删除 {target}"
+            with pytest.raises(ValueError, match="invalid_storage_key"):
+                safe_store.delete(key)
 
 
 class TestLocalFileStoreOtherBugs:

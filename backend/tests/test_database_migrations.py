@@ -15,6 +15,7 @@ from sqlalchemy import create_engine, inspect
 from backend.app.database_migrations import (
     DatabaseMigrationError,
     LEGACY_BASELINE_REVISION,
+    PRE_ARTIFACT_REGISTRY_REVISION,
     assert_connection_ready,
     backup_sqlite_database,
     get_alembic_config,
@@ -100,7 +101,8 @@ def test_postgresql_offline_upgrade_sql_compiles() -> None:
     sql = output.getvalue()
     assert "CREATE TABLE organizations" in sql
     assert "CREATE TABLE observation_units" in sql
-    assert "20260730_0002" in sql
+    assert "CREATE TABLE artifacts" in sql
+    assert "20260801_0003" in sql
 
 
 def test_current_unversioned_schema_requires_explicit_stamp(
@@ -153,6 +155,36 @@ def test_legacy_schema_stamps_to_baseline_then_upgrades(
     assert not after.missing_indexes
     assert not after.missing_unique_constraints
     assert not after.missing_foreign_keys
+
+
+def test_pre_artifact_schema_stamps_to_0002_then_upgrades(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "pre-artifact.db"
+    url = _sqlite_url(database)
+    command.upgrade(
+        get_alembic_config(url), PRE_ARTIFACT_REGISTRY_REVISION
+    )
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("DROP TABLE alembic_version")
+        connection.commit()
+    finally:
+        connection.close()
+
+    before = inspect_database(url)
+    assert before.state == "compatible_unversioned"
+    assert before.compatible_revision == PRE_ARTIFACT_REGISTRY_REVISION
+
+    stamped = stamp_compatible_database(url)
+    assert stamped.state == "revision_mismatch"
+    assert stamped.current_revision == PRE_ARTIFACT_REGISTRY_REVISION
+
+    upgrade_database(url)
+    after = inspect_database(url)
+    assert after.state == "ready"
+    with create_engine(url).connect() as migrated:
+        assert "artifacts" in inspect(migrated).get_table_names()
 
 
 def test_unknown_schema_is_rejected_without_stamp(tmp_path: Path) -> None:
