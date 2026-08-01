@@ -25,8 +25,9 @@ import {
 } from '../api/workflows'
 import {
   cancelAnalysisBatch, createAnalysisBatch, getActiveAnalysisJob,
-  getAnalysisBatch, startAnalysisBatch, type AnalysisJob,
+  startAnalysisBatch, type AnalysisJob,
 } from '../api/analysisBatches'
+import { useAnalysisJobPolling } from '../useAnalysisJobPolling'
 
 const { Title, Text, Paragraph } = Typography
 const GridCol = Col as ComponentType<any>
@@ -283,29 +284,7 @@ function GenericWorkspace({
       .catch(() => undefined)
   }, [experimentRecordId])
 
-  useEffect(() => {
-    if (
-      !analysisJob
-      || !['queued', 'running', 'tracking', 'analyzing'].includes(analysisJob.status)
-    ) return undefined
-    let disposed = false
-    const refresh = async () => {
-      try {
-        const batch = await getAnalysisBatch(analysisJob.batch_id)
-        const nextJob = batch.jobs.find(item => item.id === analysisJob.id)
-        if (!nextJob || disposed) return
-        setAnalysisJob(nextJob)
-      } catch {
-        // 短暂的轮询失败不改变后端任务；下一次轮询会继续恢复状态。
-      }
-    }
-    void refresh()
-    const timer = window.setInterval(() => void refresh(), 750)
-    return () => {
-      disposed = true
-      window.clearInterval(timer)
-    }
-  }, [analysisJob?.id, analysisJob?.batch_id, analysisJob?.status, experiment.id])
+  useAnalysisJobPolling({ job: analysisJob, onUpdate: setAnalysisJob })
 
   useEffect(() => {
     if (

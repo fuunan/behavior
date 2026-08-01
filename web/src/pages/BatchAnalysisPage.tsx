@@ -9,6 +9,7 @@ import {
   ReloadOutlined, SaveOutlined, SettingOutlined, WarningOutlined,
 } from '@ant-design/icons'
 import { listProjects, type Project } from '../api/projects'
+import { apiErrorMessage } from '../api/errors'
 import { listProjectExperimentRecords } from '../api/experiments'
 import type { MouseExperimentRecord } from '../api/mice'
 import {
@@ -17,9 +18,10 @@ import {
 import { downloadResults } from '../api/pipelines'
 import {
   cancelAnalysisBatch, createAnalysisBatch, getActiveAnalysisJob,
-  getAnalysisBatch, getComputeCapabilities, retryAnalysisBatch,
+  getComputeCapabilities, retryAnalysisBatch,
   startAnalysisBatch, type AnalysisBatch,
 } from '../api/analysisBatches'
+import { useAnalysisBatchPolling } from '../useAnalysisBatchPolling'
 
 const GridCol = Col as ComponentType<any>
 const { Title, Paragraph, Text } = Typography
@@ -182,7 +184,7 @@ export default function BatchAnalysisPage() {
           .map(item => item.mouse_db_id),
       )))
     } catch (error: any) {
-      message.error(error?.response?.data?.detail?.message || error?.response?.data?.detail || '批量预检失败')
+      message.error(apiErrorMessage(error, '批量预检失败'))
     } finally {
       setLoading(false)
     }
@@ -297,7 +299,7 @@ export default function BatchAnalysisPage() {
       )
       await preflight()
     } catch (error: any) {
-      message.error(error?.response?.data?.detail || '批量应用配置失败')
+      message.error(apiErrorMessage(error, '批量应用配置失败'))
     } finally {
       setApplyingConfiguration(false)
     }
@@ -323,7 +325,7 @@ export default function BatchAnalysisPage() {
       URL.revokeObjectURL(url)
       message.success('正式分析结果已导出')
     } catch (error: any) {
-      message.error(error?.response?.data?.detail || '结果导出失败')
+      message.error(apiErrorMessage(error, '结果导出失败'))
     }
   }
 
@@ -360,77 +362,60 @@ export default function BatchAnalysisPage() {
     } catch (error: any) {
       setRunning(false)
       setActiveBatchId(undefined)
-      message.error(error?.response?.data?.detail || '无法创建批量分析计划')
+      message.error(apiErrorMessage(error, '无法创建批量分析计划'))
     }
   }
 
-  useEffect(() => {
-    if (!activeBatchId) return
-    let disposed = false
-    let timer: ReturnType<typeof setTimeout>
-    const poll = async () => {
-      try {
-        const batch = await getAnalysisBatch(activeBatchId)
-        if (disposed) return
-        setLatestBatch(batch)
-        const jobByRecord = new Map(
-          batch.jobs.map(job => [job.experiment_record_id, job]),
-        )
-        setRows(current => current.map(record => {
-          const job = jobByRecord.get(record.id)
-          if (!job) return record
-          if (job.status === 'completed') {
-            return {
-              ...record,
-              preflight: 'completed',
-              detail: '分析完成，结果已保存；可按需查看轨迹',
-              progress: 100,
-              analysisId: job.analysis_id || undefined,
-            }
-          }
-          if (job.status === 'failed' || job.status === 'canceled') {
-            return {
-              ...record,
-              preflight: 'failed',
-              detail: job.status === 'canceled'
-                ? '任务已由用户终止'
-                : job.error_message || '分析失败',
-              progress: job.progress,
-            }
-          }
+  useAnalysisBatchPolling({
+    batchId: activeBatchId,
+    onBatch: batch => {
+      setLatestBatch(batch)
+      const jobByRecord = new Map(
+        batch.jobs.map(job => [job.experiment_record_id, job]),
+      )
+      setRows(current => current.map(record => {
+        const job = jobByRecord.get(record.id)
+        if (!job) return record
+        if (job.status === 'completed') {
           return {
             ...record,
-            preflight: 'running',
-            detail: job.current_stage || '后台分析正在运行',
+            preflight: 'completed',
+            detail: '分析完成，结果已保存；可按需查看轨迹',
+            progress: 100,
+            analysisId: job.analysis_id || undefined,
+          }
+        }
+        if (job.status === 'failed' || job.status === 'canceled') {
+          return {
+            ...record,
+            preflight: 'failed',
+            detail: job.status === 'canceled'
+              ? '任务已由用户终止'
+              : job.error_message || '分析失败',
             progress: job.progress,
           }
-        }))
-        const terminal = batch.jobs.every(job => (
-          ['completed', 'failed', 'canceled'].includes(job.status)
-        ))
-        if (terminal) {
-          setRunning(false)
-          setActiveBatchId(undefined)
-          if (batch.jobs.some(job => job.status === 'failed')) {
-            message.warning('批量任务已结束，部分记录失败，可点击重试失败任务')
-          } else if (batch.jobs.some(job => job.status === 'canceled')) {
-            message.info('批量任务已终止')
-          } else {
-            message.success('本批任务已运行完毕；结果已保存并可用于绘图')
-          }
-          return
         }
-      } catch {
-        if (!disposed) message.error('无法读取后台批量任务状态')
+        return {
+          ...record,
+          preflight: 'running',
+          detail: job.current_stage || '后台分析正在运行',
+          progress: job.progress,
+        }
+      }))
+    },
+    onTerminal: batch => {
+      setRunning(false)
+      setActiveBatchId(undefined)
+      if (batch.jobs.some(job => job.status === 'failed')) {
+        message.warning('批量任务已结束，部分记录失败，可点击重试失败任务')
+      } else if (batch.jobs.some(job => job.status === 'canceled')) {
+        message.info('批量任务已终止')
+      } else {
+        message.success('本批任务已运行完毕；结果已保存并可用于绘图')
       }
-      if (!disposed) timer = setTimeout(poll, 500)
-    }
-    void poll()
-    return () => {
-      disposed = true
-      clearTimeout(timer)
-    }
-  }, [activeBatchId])
+    },
+    onError: () => message.error('无法读取后台批量任务状态'),
+  })
 
   const cancelBatch = async () => {
     if (!activeBatchId) return
@@ -438,7 +423,7 @@ export default function BatchAnalysisPage() {
       await cancelAnalysisBatch(activeBatchId)
       message.info('已提交终止请求，正在等待安全检查点')
     } catch (error: any) {
-      message.error(error?.response?.data?.detail || '无法终止批量任务')
+      message.error(apiErrorMessage(error, '无法终止批量任务'))
     }
   }
 
@@ -451,7 +436,7 @@ export default function BatchAnalysisPage() {
       setRunning(true)
       message.success('失败任务已重新进入后台队列')
     } catch (error: any) {
-      message.error(error?.response?.data?.detail || '无法重试失败任务')
+      message.error(apiErrorMessage(error, '无法重试失败任务'))
     }
   }
 
