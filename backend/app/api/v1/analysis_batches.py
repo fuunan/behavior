@@ -1,6 +1,7 @@
 """批量分析持久化队列、计算能力与本地调度接口。"""
 import asyncio
 from datetime import datetime, timezone
+import logging
 import threading
 from typing import Any
 
@@ -40,6 +41,7 @@ _RUNNING_BATCHES: dict[int, asyncio.Task] = {}
 _CANCEL_EVENTS: dict[int, threading.Event] = {}
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -343,6 +345,21 @@ def _start_batch(batch_id: int) -> None:
         _RUNNING_BATCHES[batch_id] = asyncio.create_task(_run_batch(batch_id))
 
 
+def _dispatch_batch(batch_id: int) -> None:
+    if get_settings().standalone_mode:
+        _start_batch(batch_id)
+        return
+    try:
+        from backend.app.worker.tasks import run_analysis_batch
+
+        run_analysis_batch.delay(int(batch_id))
+    except Exception as error:
+        raise RuntimeError(
+            "classic worker dispatch is unavailable; install the dispatcher extra "
+            "and verify Redis connectivity"
+        ) from error
+
+
 @router.get("/capabilities", summary="检测本机 CPU/GPU 计算能力")
 async def capabilities(user: User = Depends(get_current_user)):
     opencv_cuda_count = 0
@@ -470,9 +487,12 @@ async def start_batch(
         raise HTTPException(status_code=404, detail="批量分析计划不存在")
     if batch.status == "canceled":
         raise HTTPException(status_code=409, detail="批量分析计划已取消")
-    _start_batch(batch_id)
     batch.status = "queued"
-    await db.flush()
+    await db.commit()
+    try:
+        _dispatch_batch(batch_id)
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     return _batch_payload(batch)
 
 
@@ -574,8 +594,11 @@ async def retry_failed(
         job.error_message = None
     batch.status = "queued"
     batch.completed_at = None
-    await db.flush()
-    _start_batch(batch.id)
+    await db.commit()
+    try:
+        _dispatch_batch(batch.id)
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     return _batch_payload(batch)
 
 
@@ -803,4 +826,7 @@ async def recover_batches() -> None:
                     job.error_message = "应用重启后已从安全检查点重新排队"
             batch.status = "queued"
             await db.commit()
-            _start_batch(batch.id)
+            try:
+                _dispatch_batch(batch.id)
+            except RuntimeError as error:
+                logger.error("failed to dispatch recovered batch %s: %s", batch.id, error)

@@ -1,4 +1,5 @@
 """Celery 异步任务 — 视频处理 + 分析"""
+import asyncio
 import os
 import glob
 import pandas as pd
@@ -10,6 +11,17 @@ from backend.app.pipeline.tracker import track_one_mouse
 from backend.app.analysis import ANALYZER_REGISTRY
 
 logger = get_task_logger(__name__)
+
+
+@app.task(bind=True, name="analysis.batch")
+def run_analysis_batch(self, batch_id: int):
+    """Execute a persisted AnalysisBatch outside the API process."""
+    from backend.app.api.v1.analysis_batches import _run_batch
+
+    logger.info("Analysis batch start: batch=%s", batch_id)
+    asyncio.run(_run_batch(int(batch_id)))
+    logger.info("Analysis batch complete: batch=%s", batch_id)
+    return {"batch_id": int(batch_id), "ok": True}
 
 
 @app.task(bind=True, name="pipeline.split")

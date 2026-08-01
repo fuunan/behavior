@@ -1,11 +1,15 @@
 """BehaviorApp v2.0.0 — FastAPI 应用入口"""
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from backend.app.config import get_settings
+
+
+logger = logging.getLogger(__name__)
 
 
 class SPAStaticFiles(StaticFiles):
@@ -34,9 +38,11 @@ async def lifespan(app: FastAPI):
             await conn.run_sync(assert_connection_ready)
         from backend.app.api.v1.analysis_batches import recover_batches
         await recover_batches()
+        logger.info("BehaviorApp API ready: role=%s", get_settings().service_role)
         yield
     finally:
         await engine.dispose()
+        logger.info("BehaviorApp API shutdown complete")
 
 
 def create_app() -> FastAPI:
@@ -82,6 +88,8 @@ Windows 单机版无需登录；服务自动使用本机研究者身份。服务
         return {
             "status": "ok",
             "version": "2.0.0",
+            "service_role": settings.service_role,
+            "ml_runtime": settings.ml_runtime,
             "capabilities": [
                 "folder_upload_v1",
                 "video_subunit_identity_v1",
@@ -91,6 +99,36 @@ Windows 单机版无需登录；服务自动使用本机研究者身份。服务
                 "project_relative_raw_library_v1",
                 "confirmed_acquisition_assignment_v1",
             ],
+        }
+
+    @app.get("/health/live")
+    async def health_live():
+        return {
+            "status": "ok",
+            "service_role": settings.service_role,
+        }
+
+    @app.get("/health/ready")
+    async def health_ready():
+        from sqlalchemy import text
+        from backend.app.models.base import engine
+
+        try:
+            async with engine.connect() as connection:
+                await connection.execute(text("SELECT 1"))
+        except Exception as error:
+            logger.warning("readiness check failed: %s", error)
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "DEPENDENCY_UNAVAILABLE",
+                    "message": "database is not ready",
+                },
+            ) from error
+        return {
+            "status": "ready",
+            "service_role": settings.service_role,
+            "database": "ok",
         }
 
     web_dist = Path(__file__).resolve().parents[2] / "web" / "dist"

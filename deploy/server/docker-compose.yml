@@ -40,9 +40,13 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://behavapp:${DB_PASSWORD:-behavapp_prod}@postgres:5432/behavapp
-      REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
       DEBUG: "false"
+      STANDALONE_MODE: "false"
+      SERVICE_ROLE: api
+      COMPUTE_BACKEND: cpu_opencv
+      GPU_WORKER_ENABLED: "false"
+      ML_RUNTIME: disabled
     depends_on:
       postgres:
         condition: service_healthy
@@ -50,6 +54,11 @@ services:
         condition: service_healthy
     volumes:
       - files_data:/data/files
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
     networks:
       - behavapp_net
 
@@ -63,6 +72,11 @@ services:
       DATABASE_URL: postgresql://behavapp:${DB_PASSWORD:-behavapp_prod}@postgres:5432/behavapp
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${SECRET_KEY:-change-me-in-production}
+      STANDALONE_MODE: "false"
+      SERVICE_ROLE: classic-worker
+      COMPUTE_BACKEND: cpu_opencv
+      GPU_WORKER_ENABLED: "false"
+      ML_RUNTIME: disabled
     depends_on:
       postgres:
         condition: service_healthy
@@ -70,6 +84,32 @@ services:
         condition: service_healthy
     volumes:
       - files_data:/data/files
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A backend.app.worker.celery_app inspect ping --timeout=3 | grep -q pong"]
+      interval: 15s
+      timeout: 8s
+      retries: 5
+    networks:
+      - behavapp_net
+
+  # Explicit operator action; application startup never mutates the schema.
+  migrate:
+    build:
+      context: ../..
+      dockerfile: deploy/server/Dockerfile.api
+    profiles: ["ops"]
+    restart: "no"
+    environment:
+      DATABASE_URL: postgresql://behavapp:${DB_PASSWORD:-behavapp_prod}@postgres:5432/behavapp
+    command:
+      - python
+      - scripts/database_migration.py
+      - upgrade
+      - --database-url
+      - postgresql://behavapp:${DB_PASSWORD:-behavapp_prod}@postgres:5432/behavapp
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       - behavapp_net
 
@@ -83,7 +123,8 @@ services:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
       - ../../web/dist:/usr/share/nginx/html:ro
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     networks:
       - behavapp_net
 

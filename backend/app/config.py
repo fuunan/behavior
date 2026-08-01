@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     standalone_mode: bool = True
     local_user_email: str = "local@behaviorapp"
     local_project_root: str = "./data/projects"
+    service_role: str = "api"
+    ml_runtime: str = "disabled"
+    api_port: int = 8000
     # 计算后端策略：auto 自动探测；cpu_opencv 强制 CPU；cuda_opencv 要求 GPU。
     compute_backend: str = "auto"
     gpu_worker_enabled: bool = True

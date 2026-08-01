@@ -37,6 +37,9 @@ class DesktopApp(QMainWindow):
         self.project_root = Path(__file__).resolve().parents[1]
         self.api_process: QProcess | None = None
         self.health_attempts = 0
+        self.health_timer: QTimer | None = None
+        self.api_log_path = self.project_root / "data" / "logs" / "desktop-api.log"
+        self.startup_error: str | None = None
 
         self.setWindowTitle("BehaviorApp")
         self.resize(1400, 900)
@@ -64,6 +67,10 @@ class DesktopApp(QMainWindow):
                 self.api_url = (
                     f"http://127.0.0.1:{self._available_loopback_port()}"
                 )
+            elif not self._port_is_available(self._api_port()):
+                self.api_url = (
+                    f"http://127.0.0.1:{self._available_loopback_port()}"
+                )
             self._start_api()
             self.health_timer = QTimer(self)
             self.health_timer.timeout.connect(self._wait_for_api)
@@ -86,6 +93,22 @@ class DesktopApp(QMainWindow):
             return False
 
     @staticmethod
+    def _port_is_available(port: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as candidate:
+            candidate.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                candidate.bind(("127.0.0.1", port))
+            except OSError:
+                return False
+        return True
+
+    def _api_port(self) -> int:
+        try:
+            return int(self.api_url.rsplit(":", 1)[-1])
+        except (TypeError, ValueError):
+            return 8000
+
+    @staticmethod
     def _available_loopback_port() -> int:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as candidate:
             candidate.bind(("127.0.0.1", 0))
@@ -94,8 +117,15 @@ class DesktopApp(QMainWindow):
     def _start_api(self):
         self.api_process = QProcess(self)
         self.api_process.setWorkingDirectory(str(self.project_root))
+        self.api_log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.api_process.readyReadStandardError.connect(self._capture_api_stderr)
+        self.api_process.readyReadStandardOutput.connect(self._capture_api_stdout)
+        self.api_process.errorOccurred.connect(self._api_process_error)
+        self.api_process.finished.connect(self._api_process_finished)
         environment = QProcessEnvironment.systemEnvironment()
-        environment.insert("BEHAVAPP_STANDALONE_MODE", "true")
+        environment.insert("STANDALONE_MODE", "true")
+        environment.insert("SERVICE_ROLE", "desktop-api")
+        environment.insert("ML_RUNTIME", "disabled")
         self.api_process.setProcessEnvironment(environment)
         self.api_process.start(
             sys.executable,
@@ -106,10 +136,48 @@ class DesktopApp(QMainWindow):
             ],
         )
 
+    def _append_api_log(self, payload: bytes) -> None:
+        if not payload:
+            return
+        with self.api_log_path.open("ab") as log_file:
+            log_file.write(payload)
+
+    def _capture_api_stderr(self) -> None:
+        if self.api_process:
+            self._append_api_log(bytes(self.api_process.readAllStandardError()))
+
+    def _capture_api_stdout(self) -> None:
+        if self.api_process:
+            self._append_api_log(bytes(self.api_process.readAllStandardOutput()))
+
+    def _api_process_error(self, _error) -> None:
+        if self.api_process:
+            self.startup_error = self.api_process.errorString()
+
+    def _api_process_finished(self, exit_code: int, _exit_status) -> None:
+        if self.health_timer and self.health_timer.isActive():
+            self.startup_error = (
+                self.startup_error
+                or f"local API exited before readiness (code {exit_code})"
+            )
+            self._show_startup_error()
+
+    def _show_startup_error(self) -> None:
+        if self.health_timer:
+            self.health_timer.stop()
+        self.webview.setHtml(
+            "<html><body style='font-family:Segoe UI;padding:40px'>"
+            "<h2>BehaviorApp local service failed to start</h2>"
+            f"<p>{self.startup_error or 'unknown startup error'}</p>"
+            f"<p>Log: {self.api_log_path}</p>"
+            "</body></html>"
+        )
+
     def _wait_for_api(self):
         self.health_attempts += 1
         if self._api_is_ready():
-            self.health_timer.stop()
+            if self.health_timer:
+                self.health_timer.stop()
             self._load_app()
         elif self.health_attempts >= 60:
             self.health_timer.stop()
@@ -174,6 +242,8 @@ class DesktopApp(QMainWindow):
     def _quit(self):
         if hasattr(self, "tray"):
             self.tray.hide()
+        if self.health_timer:
+            self.health_timer.stop()
         if self.api_process and self.api_process.state() != QProcess.NotRunning:
             self.api_process.terminate()
             if not self.api_process.waitForFinished(2500):

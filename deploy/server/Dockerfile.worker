@@ -9,6 +9,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY backend/ ./backend/
 COPY bioplot/ ./bioplot/
 COPY pyproject.toml .
-RUN pip install --no-cache-dir -e .
+RUN pip install --no-cache-dir -e ".[worker]"
 
 CMD ["celery", "-A", "backend.app.worker.tasks", "worker", "--loglevel=info"]
