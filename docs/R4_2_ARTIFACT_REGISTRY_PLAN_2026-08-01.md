@@ -1,7 +1,7 @@
 # 重构阶段 R4.2 Artifact Registry 与受控本地存储计划
 
 > 日期：2026-08-01
-> 状态：R4.2-A 安全底座候选与自动化门禁通过，准备进入 R4.2-B
+> 状态：R4.2-A/B 候选与自动化门禁通过，准备进入 R4.2-C
 > 起点：`refactor-r4.1-accepted-2026-08-01`（提交 `ad7df03`）
 > 工作分支：`codex/refactor-r4`
 
@@ -235,3 +235,24 @@ R4.2-A 实现提交为 `7b1160e`。已完成 Artifact、typed binding、lineage�
 
 三个跳过项是默认测试环境未配置 PostgreSQL，以及当前 Windows 权限无法创建 symlink；
 真实 PostgreSQL 已另行执行，Windows junction/reparse point 用例实际通过。
+
+## 12. R4.2-B 候选结果（2026-08-01）
+
+R4.2-B 实现提交为 `237db5c`。新物化预处理视频和实际生成的活动区域掩膜已接入影子
+登记；虚拟视频本身不复制、不登记，但虚拟输出实际生成的独立 mask 仍登记为真实
+Artifact。旧 `PreprocessOutput.file_path`、`transformation.mask_path` 和 API 响应保持不变。
+
+生产者现在直接写 Artifact UUID 叶目录内的 work 文件，registry 流式校验后同卷原子移动
+为 final，不再把大视频写入系统临时盘后跨盘复制。一次 execute 的 Run/Output、Artifact、
+binding、lineage 和文件发布统一 commit；失败时只补偿本次文件并删除精确空叶目录。
+
+验证结果：
+
+- Artifact + 预处理联合定向：`39 passed, 3 skipped, 1 warning`；
+- 预处理独立 Playwright：`1 passed`；
+- 后端全量：`237 passed, 4 skipped, 1 warning`；
+- Web 生产构建：通过；
+- Playwright 全量：`5 passed`。
+
+现有范式、分配、追踪、绘图、REST、SDK 和 MCP 契约未改变；正式数据库和历史文件未
+连接、迁移或修改。

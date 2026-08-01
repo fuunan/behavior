@@ -689,4 +689,11 @@ R4.2-A 安全底座已完成候选实现，提交为 `7b1160e`。新增 revision
 但尚未接入任何生产写入链。定向门禁 `40 passed, 3 skipped`，后端全量
 `230 passed, 3 skipped`；PostgreSQL 17.10 隔离实例真实升级、重复 upgrade、
 `alembic check` 和新表核验通过，实例及临时目录已清理。下一项任务是 R4.2-B：只接入
-新物化预处理视频和活动区域掩膜，虚拟输出不登记受管文件。
+新物化预处理视频和实际生成的活动区域掩膜；虚拟视频本身不登记受管文件。
+
+R4.2-B 已完成候选实现，提交为 `237db5c`。物化视频与实际生成的活动区域掩膜均进行
+Artifact 影子登记；虚拟视频不复制、不登记，但虚拟输出的独立 mask 作为真实文件登记。
+生产者直接写同一 Artifact UUID 叶目录中的 work 文件，registry 校验后同卷原子移动，
+整次 execute 统一提交并在失败时补偿本次文件。预处理独立 Playwright `1 passed`，后端
+全量 `237 passed, 4 skipped`，Web build 通过，Playwright 全量 `5 passed`。下一项为
+R4.2-C，可按独占文件拆分追踪/分析与绘图两个影子写入任务。
