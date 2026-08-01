@@ -12,6 +12,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.models.artifact import Artifact, ArtifactBinding
 from backend.app.models.experiment import (
     AnalysisResult, Experiment, ExperimentFile, ExperimentMouse,
 )
@@ -23,6 +24,7 @@ from backend.app.plotting.metric_catalog import (
     metric_info_english,
 )
 from backend.app.schemas.plotting import PlotRecipe
+from backend.app.services.artifact_registry_service import ArtifactRegistryService
 from backend.app.services.result_curation_service import ResultCurationService
 from backend.app.storage.local import LocalFileStore
 
@@ -459,6 +461,22 @@ class PlottingService:
                 )
             )).scalars().all())
 
+        figure_artifact_ids = [item.id for item in artifacts]
+        if figure_artifact_ids:
+            shadow_rows = list((await self.db.execute(
+                select(Artifact, ArtifactBinding)
+                .join(ArtifactBinding, ArtifactBinding.artifact_id == Artifact.id)
+                .where(ArtifactBinding.figure_artifact_id.in_(figure_artifact_ids))
+            )).all())
+            invalidated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            for artifact, binding in shadow_rows:
+                artifact.status = "invalidated"
+                artifact.invalidated_at = invalidated_at
+                artifact.invalidation_reason = "figure_artifact_deleted_with_dataset"
+                # SQLite deployments do not globally enable FK actions on all
+                # connections, so make the subject-binding cleanup explicit.
+                await self.db.delete(binding)
+
         storage_root = self.store.root.resolve()
         removed_files = 0
         for artifact in artifacts:
@@ -612,26 +630,66 @@ class PlottingService:
     async def _add_artifact(
         self,
         project: PlotProject,
-        path: Path,
+        work_path: Path,
+        final_path: Path,
+        storage_key: str,
+        registry: ArtifactRegistryService,
         *,
         artifact_type: str,
         image_format: str,
         metadata: dict | None = None,
+        provenance: dict,
+        lineage: list[tuple[int, str]] | None = None,
     ) -> FigureArtifact:
-        payload = path.read_bytes()
         artifact = FigureArtifact(
             plot_project_id=project.id,
             artifact_type=artifact_type,
             format=image_format,
-            file_path=str(path.resolve()),
+            file_path=str(final_path.resolve()),
             mime_type=MIME_TYPES[image_format],
-            file_size=len(payload),
-            checksum=hashlib.sha256(payload).hexdigest(),
+            file_size=0,
+            checksum="",
             metadata_json=metadata or {},
         )
         self.db.add(artifact)
         await self.db.flush()
+        pending = await registry.stage_publication(
+            work_path,
+            storage_key,
+            artifact_type=f"plot_{artifact_type}",
+            schema_name=f"behaviorapp.plot-{artifact_type}",
+            schema_version="1.0",
+            binding={"figure_artifact_id": artifact.id},
+            relation_type="shadow_of",
+            lineage=lineage,
+            project_id=project.project_id,
+            parameters_json={
+                "recipe": project.recipe or {},
+                "format": image_format,
+            },
+            provenance_json=provenance,
+            move_source=True,
+        )
+        artifact.file_size = int(pending.artifact.byte_size or 0)
+        artifact.checksum = str(pending.artifact.sha256 or "")
+        artifact.mime_type = str(pending.artifact.mime_type or MIME_TYPES[image_format])
+        await self.db.flush()
         return artifact
+
+    async def _plot_input_lineage(self, dataset: ResultDataset) -> list[tuple[int, str]]:
+        source_ids = [int(item) for item in (dataset.source_analysis_ids or [])]
+        if not source_ids:
+            return []
+        result = await self.db.execute(
+            select(ArtifactBinding.artifact_id)
+            .join(Artifact, Artifact.id == ArtifactBinding.artifact_id)
+            .where(
+                ArtifactBinding.analysis_result_id.in_(source_ids),
+                Artifact.status == "ready",
+            )
+            .distinct()
+        )
+        return [(int(item), "derived_from") for item in result.scalars().all()]
 
     async def latest_artifacts(
         self, plot_project_id: int
@@ -657,72 +715,109 @@ class PlottingService:
         project = await self.get_plot_project(project_id)
         dataset = await self.get_dataset(project.dataset_id)
         render_id = uuid4().hex
-        output_dir = self.store.ensure_dir(f"plots/{project.id}/{render_id}")
+        output_prefix = f"plots/{project.id}/{render_id}"
+        output_dir = self.store.ensure_dir(output_prefix)
         figure_path = output_dir / f"figure.{image_format}"
-        render_metadata = self.adapter.render(
-            dataset.rows or [],
-            project.recipe or {},
-            figure_path,
-            image_format=image_format,
-            dpi=dpi,
-        )
-        render_metadata["dataset_provenance"] = dataset.provenance or {}
-        render_metadata["dataset_source_analysis_ids"] = (
-            dataset.source_analysis_ids or []
-        )
-        project.statistics = render_metadata["statistics"]
-        project.status = "rendered"
+        work_paths = {
+            "figure": output_dir / f".figure.work.{image_format}",
+            "data": output_dir / ".data.work.csv",
+            "recipe": output_dir / ".recipe.work.json",
+            "statistics": output_dir / ".statistics.work.json",
+        }
+        final_paths = {
+            "figure": figure_path,
+            "data": output_dir / "data.csv",
+            "recipe": output_dir / "recipe.json",
+            "statistics": output_dir / "statistics.json",
+        }
+        registry = ArtifactRegistryService(self.db, self.store)
+        try:
+            render_metadata = self.adapter.render(
+                dataset.rows or [],
+                project.recipe or {},
+                work_paths["figure"],
+                image_format=image_format,
+                dpi=dpi,
+            )
+            render_metadata["dataset_provenance"] = dataset.provenance or {}
+            render_metadata["dataset_source_analysis_ids"] = dataset.source_analysis_ids or []
+            project.statistics = render_metadata["statistics"]
+            project.status = "rendered"
 
-        data_path = output_dir / "data.csv"
-        export_metric_keys = (
-            set(project.recipe.get("panel_metrics") or [])
-            if project.recipe.get("figure_mode") == "core_panel"
-            else {project.recipe.get("metric_key")}
-        )
-        metric_rows = [
-            row for row in (dataset.rows or [])
-            if row.get("metric_key") in export_metric_keys
-        ]
-        fieldnames = sorted({key for row in metric_rows for key in row})
-        with data_path.open("w", encoding="utf-8-sig", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(metric_rows)
+            export_metric_keys = (
+                set(project.recipe.get("panel_metrics") or [])
+                if project.recipe.get("figure_mode") == "core_panel"
+                else {project.recipe.get("metric_key")}
+            )
+            metric_rows = [
+                row for row in (dataset.rows or [])
+                if row.get("metric_key") in export_metric_keys
+            ]
+            fieldnames = sorted({key for row in metric_rows for key in row})
+            with work_paths["data"].open("w", encoding="utf-8-sig", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(metric_rows)
 
-        recipe_path = output_dir / "recipe.json"
-        recipe_path.write_text(
-            json.dumps({
+            work_paths["recipe"].write_text(json.dumps({
                 "schema": "behaviorapp.plot-recipe/1.0",
                 "dataset_id": dataset.id,
                 "dataset_provenance": dataset.provenance,
                 "recipe": project.recipe,
                 "statistics": project.statistics,
-            }, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        stats_path = output_dir / "statistics.json"
-        stats_path.write_text(
-            json.dumps(project.statistics, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            work_paths["statistics"].write_text(
+                json.dumps(project.statistics, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
 
-        artifacts = [
-            await self._add_artifact(
-                project, figure_path, artifact_type="figure",
-                image_format=image_format, metadata=render_metadata,
-            ),
-            await self._add_artifact(
-                project, data_path, artifact_type="data", image_format="csv"
-            ),
-            await self._add_artifact(
-                project, recipe_path, artifact_type="recipe", image_format="json"
-            ),
-            await self._add_artifact(
-                project, stats_path, artifact_type="statistics", image_format="json"
-            ),
-        ]
-        await self.db.refresh(project)
-        return project, artifacts
+            lineage = await self._plot_input_lineage(dataset)
+            provenance = {
+                "schema": "behaviorapp.plot-artifact/1.0",
+                "render_id": render_id,
+                "plot_project_id": project.id,
+                "dataset_id": dataset.id,
+                "dataset_source_analysis_ids": dataset.source_analysis_ids or [],
+                "dataset_provenance": dataset.provenance or {},
+                "recipe": project.recipe or {},
+                "statistics": project.statistics or {},
+            }
+            specs = [
+                ("figure", image_format, render_metadata),
+                ("data", "csv", None),
+                ("recipe", "json", None),
+                ("statistics", "json", None),
+            ]
+            artifacts = []
+            for artifact_type, artifact_format, metadata in specs:
+                artifacts.append(await self._add_artifact(
+                    project,
+                    work_paths[artifact_type],
+                    final_paths[artifact_type],
+                    f"{output_prefix}/{final_paths[artifact_type].name}",
+                    registry,
+                    artifact_type=artifact_type,
+                    image_format=artifact_format,
+                    metadata=metadata,
+                    provenance={**provenance, "artifact_type": artifact_type},
+                    lineage=lineage,
+                ))
+            await self.db.flush()
+            await self.db.refresh(project)
+            await registry.commit()
+            return project, artifacts
+        except Exception:
+            try:
+                await registry.rollback()
+            finally:
+                for work_path in work_paths.values():
+                    if work_path.parent == output_dir:
+                        work_path.unlink(missing_ok=True)
+                try:
+                    output_dir.rmdir()
+                except (FileNotFoundError, OSError):
+                    pass
+            raise
 
     async def get_artifact(self, artifact_id: int) -> FigureArtifact:
         result = await self.db.execute(
