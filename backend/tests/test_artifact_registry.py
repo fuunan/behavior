@@ -58,6 +58,27 @@ def test_binding_and_lineage_constraints_are_database_enforced(tmp_path) -> None
             connection.execute(text("INSERT INTO artifact_lineage (parent_artifact_id, child_artifact_id, relation_type) VALUES (1, 1, 'input')"))
 
 
+def test_subject_delete_cascades_binding_but_keeps_artifact_and_scope_is_null(tmp_path) -> None:
+    engine = create_engine(f"sqlite:///{(tmp_path / 'delete-actions.db').as_posix()}")
+    Base.metadata.create_all(engine)
+    with engine.connect() as connection:
+        # Build the minimum legacy parent rows with checking disabled, then test
+        # the candidate revision's actual SQLite FK actions with checking enabled.
+        connection.execute(text("PRAGMA foreign_keys=OFF"))
+        connection.execute(text("INSERT INTO projects (id, org_id, name, description) VALUES (1, 1, 'p', '')"))
+        connection.execute(text("INSERT INTO preprocess_outputs (id, run_id, recording_id, name, file_path, is_virtual, transformation, media_info, checksum, qc_status) VALUES (1, 1, 1, 'o', 'x', 0, '{}', '{}', '', 'ready')"))
+        connection.execute(text("INSERT INTO artifacts (id, artifact_uid, artifact_type, status, schema_name, schema_version, storage_backend, external_uri, project_id, parameters_json, provenance_json) VALUES (1, 'keep', 'x', 'pending', '', '', 'external', 'https://x', 1, '{}', '{}')"))
+        connection.execute(text("INSERT INTO artifact_bindings (artifact_id, relation_type, preprocess_output_id) VALUES (1, 'output_of', 1)"))
+        connection.commit()
+        connection.execute(text("PRAGMA foreign_keys=ON"))
+        connection.execute(text("DELETE FROM preprocess_outputs WHERE id=1"))
+        connection.execute(text("DELETE FROM projects WHERE id=1"))
+        connection.commit()
+        assert connection.execute(text("SELECT count(*) FROM artifact_bindings")).scalar_one() == 0
+        row = connection.execute(text("SELECT project_id FROM artifacts WHERE id=1")).one()
+        assert row.project_id is None
+
+
 @pytest.mark.asyncio
 async def test_registry_stages_and_commits_a_publication(tmp_path) -> None:
     source = tmp_path / "source.bin"; source.write_bytes(b"artifact")
