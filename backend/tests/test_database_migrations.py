@@ -258,4 +258,6 @@ def test_sqlite_backup_and_restore_are_consistent(tmp_path: Path) -> None:
 def test_empty_postgresql_upgrades_to_current_head() -> None:
     url = os.environ["BEHAVIORAPP_TEST_POSTGRES_URL"]
     upgrade_database(url)
+    upgrade_database(url)
+    command.check(get_alembic_config(url))
     assert inspect_database(url).state == "ready"

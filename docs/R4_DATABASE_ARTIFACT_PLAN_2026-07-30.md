@@ -1,7 +1,7 @@
 # 重构阶段 R4 数据库迁移与 Artifact Store 计划
 
 > 日期：2026-07-30
-> 状态：R4.1 候选实现与 SQLite 门禁通过，等待 PostgreSQL 实例验证和用户验收
+> 状态：R4.1 已于 2026-08-01 通过用户验收，准备进入 R4.2
 > 起点：`refactor-r3-accepted-2026-07-30`（提交 `b51a898`）
 > 工作分支：`codex/refactor-r4`
 

@@ -664,7 +664,9 @@ R4.1 已建立 `20260730_0001` 历史兼容基线和 `20260730_0002` 约束补�
 临时副本成功后原子替换，失败时原库不变；备份与恢复使用 SQLite backup API。
 
 正式数据库只读审计和副本演练通过，正式库内容校验和与修改时间未变化。后端全量
-`208 passed, 1 skipped`，前端构建通过，Playwright `5 passed`。唯一未完成门禁是
-真实 PostgreSQL 实例升级：本机没有 Docker/PostgreSQL，当前只有 PostgreSQL 离线
-SQL 编译通过。因此不得创建 R4.1 accepted 标签，也不得迁移正式数据库。详细报告见
+`208 passed, 1 skipped`，前端构建通过，Playwright `5 passed`。2026-08-01 又使用
+PostgreSQL 17.10 的任务专用临时实例补齐真实数据库门禁：完整定向迁移测试
+`12 passed`、无跳过，首次和重复升级、`alembic check`、revision/head 对账均通过；
+实例和临时目录已在验证后清理。用户于 2026-08-01 明确同意验收，R4.1 可以创建
+accepted 标签并进入 R4.2；该验收不授权迁移、stamp 或修改正式数据库。详细报告见
 `docs/R4_1_DATABASE_MIGRATION_USER_ACCEPTANCE_2026-07-30.md`。

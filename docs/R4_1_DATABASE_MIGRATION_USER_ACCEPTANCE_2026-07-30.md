@@ -1,7 +1,7 @@
 # 重构阶段 R4.1 数据库迁移基线用户验收报告
 
 > 日期：2026-07-30
-> 状态：候选实现与 SQLite 自动化门禁通过；等待 PostgreSQL 实例验证和用户验收
+> 状态：已于 2026-08-01 通过用户验收
 > 分支：`codex/refactor-r4`
 
 ## 1. 本切片完成的内容
@@ -70,16 +70,22 @@
 
 ## 5. 自动化门禁
 
-- R4.1 定向迁移测试：`11 passed, 1 skipped`；
+- R4.1 定向迁移测试（未配置 PostgreSQL 时）：`11 passed, 1 skipped`；
 - PostgreSQL 离线迁移 SQL 编译：通过；
 - Alembic head 与 SQLAlchemy metadata 漂移检查：通过；
 - 仓库根目录后端全量：`208 passed, 1 skipped`；
 - 前端生产构建：通过；
 - Playwright 完整用户流程：`5 passed`。
 
-唯一跳过项是临时 PostgreSQL 实例升级。本机没有 Docker、PostgreSQL 服务或 `psql`，
-因此尚不能宣称真实 PostgreSQL 门禁通过。该项必须在可用实例上执行后，R4.1 才能
-标记为完整验收。
+2026-08-01 已补充真实 PostgreSQL 实例门禁：使用 PostgreSQL 17.10 在系统临时目录
+初始化任务专用实例和空数据库，仅监听 `127.0.0.1:55441`。设置
+`BEHAVIORAPP_TEST_POSTGRES_URL` 后重新执行完整定向迁移测试，结果为
+`12 passed in 11.26s`，没有跳过项。该测试实际执行首次升级、重复升级、
+`alembic check` 和最终 `ready` 状态检查；直接核验的 revision 为
+`20260730_0002`，与 Alembic head 一致。验证完成后实例已停止，专用临时目录已删除。
+
+至此 R4.1 自动化门禁全部通过。用户于 2026-08-01 确认验收，同意 R4.1 完成并进入
+R4.2；验收提交完成后可创建 R4.1 accepted 标签。
 
 ## 6. 用户验收建议
 
@@ -87,12 +93,17 @@ R4.1 没有新增界面，也没有迁移正式数据库。用户只需确认：
 
 1. 接受“应用启动不再自动修改数据库”的新安全规则；
 2. 接受正式迁移必须先停止应用、备份、演练和恢复验证；
-3. 在 PostgreSQL 实例验证通过后，同意 R4.1 完成并进入 R4.2。
+3. 确认上述 PostgreSQL 实例验证结果，并同意 R4.1 完成后进入 R4.2。
 
-## 7. 当前明确边界
+## 7. 用户验收结论
+
+用户于 2026-08-01 明确回复“同意验收”，接受本报告所列启动安全规则、正式迁移安全
+流程和隔离 PostgreSQL 验证结果，并同意完成 R4.1 后进入 R4.2。
+
+## 8. 当前明确边界
 
 - 不迁移、stamp 或修改 `data/behaviorapp.db`；
 - 不删除 `schema_compat.py`，但应用启动不再调用它；
 - 不新增 Artifact 或 lineage 表；
 - 不修改绝对路径、manifest、AssetAssignment 或 ObservationUnit 数据；
-- 不在真实 PostgreSQL 门禁通过前创建 R4.1 accepted 标签。
+- R4.1 验收不授权迁移、stamp 或修改正式数据库；R4.2 继续只使用隔离新库和副本。
