@@ -103,3 +103,31 @@ def test_large_file_compensation_uses_chunked_hashing(tmp_path: Path, monkeypatc
     monkeypatch.setattr(Path, "open", tracked_open)
     store.compensate_publish(token)
     assert len(reads) > 1 and all(size == 1024 * 1024 for size in reads[:-1])
+
+
+def test_same_directory_producer_move_is_atomic_and_compensatable(tmp_path: Path) -> None:
+    store = LocalFileStore(tmp_path / "store")
+    producer = store.root / "producer"; producer.mkdir(parents=True)
+    source = producer / "render.tmp"; source.write_bytes(b"rendered")
+    token, _ = store.publish(source, "producer/final.png", move_source=True)
+    assert not source.exists() and token.final_path.read_bytes() == b"rendered"
+    store.compensate_publish(token)
+    assert not token.final_path.exists()
+
+
+def test_default_publish_preserves_source_and_move_rejects_external_or_link(tmp_path: Path) -> None:
+    store = LocalFileStore(tmp_path / "store")
+    external = tmp_path / "external.bin"; external.write_bytes(b"x")
+    store.publish(external, "producer/copied.bin")
+    assert external.exists()
+    with pytest.raises(ValueError, match="storage_escape"):
+        store.publish(external, "producer/moved.bin", move_source=True)
+    producer = store.root / "producer"; producer.mkdir(exist_ok=True)
+    target = producer / "target.bin"; target.write_bytes(b"x")
+    link = producer / "link.bin"
+    try:
+        link.symlink_to(target)
+    except OSError as error:
+        pytest.skip(f"symlink unavailable: {error}")
+    with pytest.raises(ValueError):
+        store.publish(link, "producer/link-final.bin", move_source=True)

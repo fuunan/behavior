@@ -86,18 +86,37 @@ class LocalFileStore(AbstractFileStore):
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    def publish(self, source_path: str | Path, store_key: str) -> tuple[PublishToken, dict[str, object]]:
+    def publish(self, source_path: str | Path, store_key: str, *, move_source: bool = False) -> tuple[PublishToken, dict[str, object]]:
         final_path = self._safe_path(store_key)
         final_path.parent.mkdir(parents=True, exist_ok=True)
         if os.path.lexists(final_path):
             raise FileExistsError("publish_failed")
+        source = Path(source_path)
+        if move_source:
+            if not os.path.lexists(source) or self._is_reparse(source) or not source.is_file():
+                raise ValueError("invalid_storage_key")
+            if source.parent.resolve() != final_path.parent.resolve():
+                raise ValueError("storage_escape")
+            try:
+                with source.open("r+b") as handle:
+                    digest = hashlib.sha256(); size = 0
+                    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                        digest.update(chunk); size += len(chunk)
+                    os.fsync(handle.fileno())
+                os.replace(source, final_path)
+                return PublishToken(store_key, final_path, None, digest.hexdigest()), {
+                    "sha256": digest.hexdigest(), "byte_size": size,
+                    "mime_type": mimetypes.guess_type(final_path.name)[0] or "application/octet-stream",
+                }
+            except Exception:
+                raise
         fd, name = tempfile.mkstemp(prefix=f".{final_path.name}.", suffix=".tmp", dir=final_path.parent)
         temporary_path = Path(name)
         try:
-            with os.fdopen(fd, "wb") as destination, Path(source_path).open("rb") as source:
+            with os.fdopen(fd, "wb") as destination, source.open("rb") as source_handle:
                 digest = hashlib.sha256()
                 size = 0
-                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                for chunk in iter(lambda: source_handle.read(1024 * 1024), b""):
                     destination.write(chunk); digest.update(chunk); size += len(chunk)
                 destination.flush(); os.fsync(destination.fileno())
             os.replace(temporary_path, final_path)

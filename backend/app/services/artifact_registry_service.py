@@ -26,10 +26,11 @@ class ArtifactRegistryService:
         self, source_path: str | Path, storage_key: str, *, artifact_type: str,
         schema_name: str, schema_version: str, relation_type: str | None = None,
         binding: dict[str, int] | None = None,
-        lineage: list[tuple[int, str]] | None = None, **scope: object,
+        lineage: list[tuple[int, str]] | None = None, move_source: bool = False,
+        **scope: object,
     ) -> PendingPublication:
         try:
-            token, metadata = self.store.publish(source_path, storage_key)
+            token, metadata = self.store.publish(source_path, storage_key, move_source=move_source)
         except ValueError as exc:
             raise ArtifactError(str(exc)) from exc
         except Exception as exc:
