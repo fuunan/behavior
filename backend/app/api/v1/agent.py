@@ -13,6 +13,7 @@ from backend.app.config import get_settings
 from backend.app.models.base import get_db
 from backend.app.models.experiment import Experiment
 from backend.app.models.mouse import Mouse
+from backend.app.models.project import Project
 from backend.app.models.user import User
 from backend.app.paradigms import list_paradigm_definitions
 from backend.app.schemas.barnes import (
@@ -722,8 +723,12 @@ def _error_result(message: str) -> dict[str, Any]:
     }
 
 
-async def _get_experiment(db: AsyncSession, experiment_id: int) -> Experiment:
-    result = await db.execute(select(Experiment).where(Experiment.id == experiment_id))
+async def _get_experiment(db: AsyncSession, experiment_id: int, user: User) -> Experiment:
+    result = await db.execute(
+        select(Experiment).join(Project, Project.id == Experiment.project_id).where(
+            Experiment.id == experiment_id, Project.org_id == user.org_id
+        )
+    )
     experiment = result.scalar_one_or_none()
     if experiment is None:
         raise ValueError("实验不存在")
@@ -734,6 +739,7 @@ async def _call_tool(
     name: str,
     arguments: dict[str, Any],
     db: AsyncSession,
+    user: User,
 ) -> dict[str, Any]:
     service = _service()
     plotting = PlottingService(
@@ -919,7 +925,7 @@ async def _call_tool(
             "status": assignment.status,
         })
     if name == "behaviorapp.get_experiment_readiness":
-        experiment = await _get_experiment(db, int(arguments["experiment_id"]))
+        experiment = await _get_experiment(db, int(arguments["experiment_id"]), user)
         return _text_result(await observations.readiness(
             experiment, int(arguments["mouse_id"])
         ))
@@ -1014,7 +1020,9 @@ async def _call_tool(
         })
     if name == "behaviorapp.list_mice":
         result = await db.execute(
-            select(Mouse).where(Mouse.project_id == int(arguments["project_id"])).order_by(Mouse.mouse_id)
+            select(Mouse).join(Project, Project.id == Mouse.project_id).where(
+                Mouse.project_id == int(arguments["project_id"]), Project.org_id == user.org_id
+            ).order_by(Mouse.mouse_id)
         )
         return _text_result([
             {
@@ -1031,7 +1039,7 @@ async def _call_tool(
         ])
     if name == "behaviorapp.list_mouse_experiments":
         mouse_id = int(arguments["mouse_id"])
-        rows = await ExperimentService(db).list_mouse_records(mouse_id)
+        rows = await ExperimentService(db).list_mouse_records(user, mouse_id)
         return _text_result([
             {
                 "record_id": record.id,
@@ -1057,7 +1065,7 @@ async def _call_tool(
         ])
     if name == "behaviorapp.list_project_experiment_records":
         rows = await ExperimentService(db).list_project_records(
-            int(arguments["project_id"])
+            user, int(arguments["project_id"])
         )
         return _text_result([
             {
@@ -1082,7 +1090,12 @@ async def _call_tool(
         ])
     if name == "behaviorapp.create_mouse_experiment":
         mouse_id = int(arguments["mouse_id"])
-        mouse = await db.get(Mouse, mouse_id)
+        mouse_result = await db.execute(
+            select(Mouse).join(Project, Project.id == Mouse.project_id).where(
+                Mouse.id == mouse_id, Project.org_id == user.org_id
+            )
+        )
+        mouse = mouse_result.scalar_one_or_none()
         if mouse is None:
             raise ValueError("小鼠不存在")
         payload = {
@@ -1091,7 +1104,7 @@ async def _call_tool(
         }
         request = MouseExperimentRecordCreate.model_validate(payload)
         record = await ExperimentService(db).create_mouse_record(
-            mouse, **request.model_dump()
+            mouse, user=user, **request.model_dump()
         )
         return _text_result({
             "record_id": record.id,
@@ -1112,7 +1125,7 @@ async def _call_tool(
             if key not in {"mouse_id", "record_id"}
         })
         record = await ExperimentService(db).update_mouse_record(
-            mouse_id,
+            user, mouse_id,
             record_id,
             **request.model_dump(exclude_unset=True),
         )
@@ -1132,13 +1145,13 @@ async def _call_tool(
         })
     if name == "behaviorapp.delete_mouse_experiment":
         deleted = await ExperimentService(db).delete_mouse_record(
-            int(arguments["mouse_id"]), int(arguments["record_id"])
+            user, int(arguments["mouse_id"]), int(arguments["record_id"])
         )
         if not deleted:
             raise ValueError("实验记录不存在")
         return _text_result({"deleted": True})
     if name == "behaviorapp.set_experiment_mice":
-        experiment = await _get_experiment(db, int(arguments["experiment_id"]))
+        experiment = await _get_experiment(db, int(arguments["experiment_id"]), user)
         mice = await ExperimentService(db).set_mice(
             experiment, [int(item) for item in arguments.get("mouse_ids", [])]
         )
@@ -1154,7 +1167,7 @@ async def _call_tool(
         "behaviorapp.analyze",
         "behaviorapp.resolve_review",
     }:
-        experiment = await _get_experiment(db, int(arguments["experiment_id"]))
+        experiment = await _get_experiment(db, int(arguments["experiment_id"]), user)
         workflow = _workflow_service()
         coordinator = AnalysisRunCoordinator(db, workflow)
         if name == "behaviorapp.get_workflow":
@@ -1291,7 +1304,7 @@ async def _call_tool(
         return _text_result(result)
     if name == "behaviorapp.analyze_barnes":
         tracking = pd.DataFrame(arguments["tracking_data"])
-        experiment = await _get_experiment(db, int(arguments["experiment_id"]))
+        experiment = await _get_experiment(db, int(arguments["experiment_id"]), user)
         observation_unit_ids: list[int] = []
         mouse_id = arguments.get("mouse_id")
         if mouse_id is not None:
@@ -1449,11 +1462,12 @@ async def mcp(
         elif request.method == "tools/list":
             result = {"tools": MCP_TOOLS}
         elif request.method == "tools/call":
-            result = await _call_tool(
-                str(request.params.get("name", "")),
-                request.params.get("arguments") or {},
-                db,
-            )
+                result = await _call_tool(
+                    str(request.params.get("name", "")),
+                    request.params.get("arguments") or {},
+                    db,
+                    user,
+                )
         else:
             return {
                 "jsonrpc": "2.0",

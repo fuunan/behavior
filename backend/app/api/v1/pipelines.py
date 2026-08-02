@@ -1,9 +1,12 @@
 """流水线 API 路由"""
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.models.base import get_db
 from backend.app.models.user import User
+from backend.app.models.experiment import Experiment
+from backend.app.models.project import Project
 from backend.app.api.deps import get_current_user
 from backend.app.schemas.pipeline import (
     SplitRequest, TrackRequest, AnalyzeRequest,
@@ -21,12 +24,34 @@ def _make_svc(db: AsyncSession) -> PipelineService:
     return PipelineService(db, LocalFileStore(get_settings().file_storage_root))
 
 
+async def _owned_experiment(db: AsyncSession, user: User, experiment_id: int):
+    result = await db.execute(
+        select(Experiment)
+        .join(Project, Project.id == Experiment.project_id)
+        .where(Experiment.id == experiment_id, Project.org_id == user.org_id)
+    )
+    return result.scalar_one_or_none()
+
+
+async def _owned_experiments(db: AsyncSession, user: User, experiment_ids: list[int]):
+    if not experiment_ids:
+        return []
+    result = await db.execute(
+        select(Experiment.id)
+        .join(Project, Project.id == Experiment.project_id)
+        .where(Experiment.id.in_(experiment_ids), Project.org_id == user.org_id)
+    )
+    return list(result.scalars())
+
+
 @router.post("/split", summary="分割视频", description="将原始四象限视频分割为单只小鼠视频")
 async def split(
     req: SplitRequest,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    if not await _owned_experiment(db, user, req.experiment_id):
+        raise HTTPException(status_code=404, detail="experiment_not_found")
     svc = _make_svc(db)
     try:
         results = await svc.split(req.experiment_id, req.raw_video_paths, req.project_id)
@@ -41,6 +66,8 @@ async def track(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    if not await _owned_experiment(db, user, req.experiment_id):
+        raise HTTPException(status_code=404, detail="experiment_not_found")
     svc = _make_svc(db)
     try:
         results = await svc.track(req.experiment_id, req.mouse_ids)
@@ -55,10 +82,7 @@ async def analyze(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    from backend.app.models.experiment import Experiment
-    from sqlalchemy import select
-    result = await db.execute(select(Experiment).where(Experiment.id == req.experiment_id))
-    exp = result.scalar_one_or_none()
+    exp = await _owned_experiment(db, user, req.experiment_id)
     if not exp:
         raise HTTPException(status_code=404, detail="实验不存在")
 
@@ -76,6 +100,9 @@ async def aggregate(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    owned_ids = await _owned_experiments(db, user, req.experiment_ids)
+    if set(owned_ids) != set(req.experiment_ids):
+        raise HTTPException(status_code=404, detail="experiment_not_found")
     svc = _make_svc(db)
     try:
         combined = await svc.aggregate(req.experiment_ids, req.filters)
@@ -92,6 +119,9 @@ async def export(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    owned_ids = await _owned_experiments(db, user, req.experiment_ids)
+    if set(owned_ids) != set(req.experiment_ids):
+        raise HTTPException(status_code=404, detail="experiment_not_found")
     svc = _make_svc(db)
     try:
         path = await svc.export(
@@ -100,6 +130,8 @@ async def export(
         return {"ok": True, "output_path": path}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except FileExistsError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -110,6 +142,9 @@ async def download_export(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    owned_ids = await _owned_experiments(db, user, req.experiment_ids)
+    if set(owned_ids) != set(req.experiment_ids):
+        raise HTTPException(status_code=404, detail="experiment_not_found")
     svc = _make_svc(db)
     try:
         path = await svc.export(req.experiment_ids, req.format, "", req.mouse_ids)
@@ -130,15 +165,11 @@ async def run_pipeline(
     user: User = Depends(get_current_user),
 ):
     """根据实验的 PipelineConfig 一键运行"""
-    from backend.app.models.experiment import Experiment
     from backend.app.models.pipeline_config import PipelineConfig
     from backend.app.services.pipeline_runner import PipelineRunner
     from backend.app.storage.local import LocalFileStore
     from backend.app.config import get_settings
-    from sqlalchemy import select
-
-    result = await db.execute(select(Experiment).where(Experiment.id == experiment_id))
-    exp = result.scalar_one_or_none()
+    exp = await _owned_experiment(db, user, experiment_id)
     if not exp:
         raise HTTPException(status_code=404, detail="实验不存在")
 
@@ -147,6 +178,7 @@ async def run_pipeline(
         select(PipelineConfig).where(
             PipelineConfig.paradigm == exp.paradigm,
             PipelineConfig.is_default == 1,
+            PipelineConfig.org_id == user.org_id,
         )
     )
     config = config_result.scalar_one_or_none()
@@ -154,7 +186,10 @@ async def run_pipeline(
     # 回退：查任何匹配范式的配置
     if not config:
         config_result = await db.execute(
-            select(PipelineConfig).where(PipelineConfig.paradigm == exp.paradigm)
+            select(PipelineConfig).where(
+                PipelineConfig.paradigm == exp.paradigm,
+                PipelineConfig.org_id == user.org_id,
+            )
         )
         config = config_result.scalar_one_or_none()
 

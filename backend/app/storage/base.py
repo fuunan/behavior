@@ -5,7 +5,7 @@ from pathlib import Path
 
 class AbstractFileStore(ABC):
     @abstractmethod
-    def save(self, local_path: str, store_key: str) -> str:
+    def save(self, local_path: str, store_key: str, *, replace: bool = False) -> str:
         """保存文件，返回存储路径"""
         ...
 

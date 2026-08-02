@@ -131,3 +131,37 @@ def test_default_publish_preserves_source_and_move_rejects_external_or_link(tmp_
         pytest.skip(f"symlink unavailable: {error}")
     with pytest.raises(ValueError):
         store.publish(link, "producer/link-final.bin", move_source=True)
+
+
+def test_save_is_atomic_and_does_not_overwrite_by_default(tmp_path: Path) -> None:
+    store = LocalFileStore(tmp_path / "store")
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"first")
+    path = Path(store.save(str(source), "saved.bin"))
+    assert path.read_bytes() == b"first"
+
+    source.write_bytes(b"second")
+    with pytest.raises(FileExistsError, match="save_failed"):
+        store.save(str(source), "saved.bin")
+    assert path.read_bytes() == b"first"
+    store.save(str(source), "saved.bin", replace=True)
+    assert path.read_bytes() == b"second"
+
+
+def test_delete_is_stable_for_missing_directory_and_symlink(tmp_path: Path) -> None:
+    store = LocalFileStore(tmp_path / "store")
+    store.root.mkdir()
+    directory = store.root / "directory"
+    directory.mkdir()
+    assert store.delete("missing.bin") is False
+    assert store.delete("directory") is False
+
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"outside")
+    link = store.root / "link.bin"
+    try:
+        link.symlink_to(outside)
+    except OSError as error:
+        pytest.skip(f"symlink unavailable: {error}")
+    assert store.delete("link.bin") is False
+    assert outside.exists()

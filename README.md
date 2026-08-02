@@ -88,7 +88,7 @@ docker compose -f deploy/server/docker-compose.yml up -d
 | `bioplot/` | 科研绘图内核 |
 | `sdk/` | Python SDK |
 | `tests/` | 单元、集成测试及本地视频夹具 |
-| `docs/` | 当前需求、架构、参考和历史文档 |
+| `docs/` | 当前需求、架构、重构计划和专题设计 |
 | `scripts/` | CLI、诊断与迁移工具 |
 | `deploy/` | 与正式源码隔离的部署配置 |
 | `data/` | 本地运行数据，不进入 Git |
@@ -97,5 +97,5 @@ docker compose -f deploy/server/docker-compose.yml up -d
 
 完整边界规则见 [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md)。
 
-接手当前真实数据、已知缺陷和下一步开发时，请先阅读
-[docs/PROJECT_HANDOFF_2026-07-29.md](docs/PROJECT_HANDOFF_2026-07-29.md)。
+继续当前重构时，请先阅读
+[docs/REFACTORING_PLAN.md](docs/REFACTORING_PLAN.md)。

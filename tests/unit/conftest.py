@@ -19,12 +19,19 @@ os.environ["SECRET_KEY"] = "test-secret-key-for-bug-probe"
 os.environ["DEBUG"] = "false"
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="function")
 def event_loop():
     """创建 session 级别的 event loop"""
+    previous = None
+    try:
+        previous = asyncio.get_event_loop()
+    except RuntimeError:
+        pass
     loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     yield loop
     loop.close()
+    asyncio.set_event_loop(previous)
 
 
 @pytest_asyncio.fixture(scope="session")

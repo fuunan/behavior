@@ -14,11 +14,19 @@ TOOL_REGISTRY: dict[str, dict[str, type]] = {
 
 def register_tool(step_type: str, tool_name: str, tool_cls: type):
     """注册一个工具到注册表"""
+    if step_type not in TOOL_REGISTRY:
+        raise ValueError(f"UNKNOWN_TOOL_TYPE:{step_type}")
+    if not isinstance(tool_cls, type) or not issubclass(tool_cls, ToolProtocol):
+        raise TypeError(f"INVALID_TOOL_PROTOCOL:{step_type}/{tool_name}")
+    if tool_name in TOOL_REGISTRY[step_type]:
+        raise ValueError(f"DUPLICATE_TOOL:{step_type}/{tool_name}")
     TOOL_REGISTRY[step_type][tool_name] = tool_cls
 
 
 def get_tool(step_type: str, tool_name: str) -> type:
     """从注册表获取工具类"""
+    if step_type not in TOOL_REGISTRY or tool_name not in TOOL_REGISTRY[step_type]:
+        raise KeyError(f"UNKNOWN_TOOL:{step_type}/{tool_name}")
     return TOOL_REGISTRY[step_type][tool_name]
 
 

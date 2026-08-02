@@ -14,10 +14,10 @@ BehaviorApp/
 │  ├─ integration/          SDK 与真实服务集成测试
 │  └─ fixtures/videos/      大体积行为学测试视频（不进入 Git）
 ├─ docs/
-│  ├─ MODULE_DEVELOPMENT_CONTRACT.md  新范式和处理模块的强制开发契约
-│  ├─ archive/pre-v2/       v2 之前的历史设计和诊断资料
-│  ├─ archive/ai-discussions/ 早期 AI 工具的规格、报告和决策记录
-│  └─ reference/            当前代码参考资料
+│  ├─ PRODUCT_REQUIREMENTS_BASELINE_V2_3.md  当前产品补充基线
+│  ├─ MODULE_DEVELOPMENT_CONTRACT.md         行为学模块强制契约
+│  ├─ REFACTORING_PLAN.md                    当前唯一重构计划
+│  └─ ml-platform/                           机器学习平台正式设计
 ├─ scripts/
 │  ├─ diagnostics/          开发诊断脚本
 │  └─ migrations/           数据迁移脚本
@@ -31,7 +31,7 @@ BehaviorApp/
 ## 边界规则
 
 1. 正式业务代码只能位于 `backend`、`web`、`desktop`、`bioplot` 或 `sdk`。
-2. `legacy` 和 `docs/archive` 不参与构建、测试发现或运行时导入。
+2. `legacy` 不参与构建、测试发现或运行时导入。
 3. 所有用户视频、数据库、分析产物和日志都进入 `data`，不放在源码目录。
 4. 自动化测试产生临时数据库时优先使用系统临时目录；必须保留的本机测试运行产物进入 `data/test`。
 5. 根目录只保留跨模块配置、正式启动入口和项目说明。

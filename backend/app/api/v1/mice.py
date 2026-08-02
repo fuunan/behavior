@@ -149,7 +149,7 @@ async def update_mouse(
     user: User = Depends(get_current_user),
 ):
     svc = MouseService(db)
-    mouse = await svc.update_mouse(mouse_id, **req.model_dump(exclude_unset=True))
+    mouse = await svc.update_mouse(user, mouse_id, **req.model_dump(exclude_unset=True))
     if not mouse:
         raise HTTPException(status_code=404, detail="小鼠不存在")
     return MouseResponse(
@@ -170,7 +170,7 @@ async def batch_update(
     user: User = Depends(get_current_user),
 ):
     svc = MouseService(db)
-    count = await svc.batch_update(req.mouse_ids, req.updates.model_dump(exclude_none=True))
+    count = await svc.batch_update(user, req.mouse_ids, req.updates.model_dump(exclude_none=True))
     return {"ok": True, "count": count}
 
 
@@ -182,7 +182,7 @@ async def batch_add_life_event(
 ):
     svc = MouseService(db)
     count = await svc.batch_add_life_event(
-        req.mouse_ids, req.event_date, req.event_type, req.detail
+        user, req.mouse_ids, req.event_date, req.event_type, req.detail
     )
     return {"ok": True, "count": count}
 
@@ -197,10 +197,10 @@ async def list_mouse_experiments(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    mouse = await MouseService(db).get_mouse(mouse_id)
+    mouse = await MouseService(db).get_mouse(user, mouse_id)
     if mouse is None:
         raise HTTPException(status_code=404, detail="小鼠不存在")
-    rows = await ExperimentService(db).list_mouse_records(mouse_id)
+    rows = await ExperimentService(db).list_mouse_records(user, mouse_id)
     return [
         _experiment_record_response(record, experiment, item_mouse)
         for record, experiment, item_mouse in rows
@@ -221,7 +221,7 @@ async def create_mouse_experiment(
 ):
     from backend.app.paradigms import get_paradigm_definition
 
-    mouse = await MouseService(db).get_mouse(mouse_id)
+    mouse = await MouseService(db).get_mouse(user, mouse_id)
     if mouse is None:
         raise HTTPException(status_code=404, detail="小鼠不存在")
     try:
@@ -229,10 +229,11 @@ async def create_mouse_experiment(
         service = ExperimentService(db)
         record = await service.create_mouse_record(
             mouse,
+            user=user,
             **request.model_dump(),
             created_by=user.id,
         )
-        row = await service.get_mouse_record(mouse_id, record.id)
+        row = await service.get_mouse_record(user, mouse_id, record.id)
         return _experiment_record_response(*row)
     except (KeyError, ValueError) as error:
         raise HTTPException(status_code=422, detail=str(error))
@@ -257,13 +258,13 @@ async def update_mouse_experiment(
 
             get_paradigm_definition(request.paradigm)
         record = await service.update_mouse_record(
-            mouse_id, record_id, **request.model_dump(exclude_unset=True)
+            user, mouse_id, record_id, **request.model_dump(exclude_unset=True)
         )
     except (KeyError, ValueError) as error:
         raise HTTPException(status_code=422, detail=str(error))
     if record is None:
         raise HTTPException(status_code=404, detail="实验记录不存在")
-    row = await service.get_mouse_record(mouse_id, record.id)
+    row = await service.get_mouse_record(user, mouse_id, record.id)
     return _experiment_record_response(*row)
 
 
@@ -278,7 +279,7 @@ async def delete_mouse_experiment(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    if not await ExperimentService(db).delete_mouse_record(mouse_id, record_id):
+    if not await ExperimentService(db).delete_mouse_record(user, mouse_id, record_id):
         raise HTTPException(status_code=404, detail="实验记录不存在")
 
 
@@ -289,10 +290,10 @@ async def add_life_event(
     user: User = Depends(get_current_user),
 ):
     svc = MouseService(db)
-    mouse = await svc.get_mouse(mouse_id)
+    mouse = await svc.get_mouse(user, mouse_id)
     if not mouse:
         raise HTTPException(status_code=404, detail="小鼠不存在")
-    event = await svc.add_life_event(mouse_id, req.event_date, req.event_type, req.detail)
+    event = await svc.add_life_event(user, mouse_id, req.event_date, req.event_type, req.detail)
     return LifeEventResponse.model_validate(event)
 
 
@@ -352,7 +353,7 @@ async def delete_mouse(
 ):
     svc = MouseService(db)
     try:
-        deleted = await svc.delete_mouse(mouse_id)
+        deleted = await svc.delete_mouse(user, mouse_id)
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error))
     if not deleted:

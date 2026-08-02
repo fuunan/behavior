@@ -1,7 +1,10 @@
 """PipelineRunner — 按步骤列表调度工具执行"""
-import time, traceback
+import logging
+import time
 from dataclasses import dataclass, field
-from backend.app.tools import TOOL_REGISTRY, PipelineContext
+from backend.app.tools import PipelineContext, get_tool
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -70,7 +73,13 @@ class PipelineRunner:
         t0 = time.time()
 
         try:
-            tool_cls = TOOL_REGISTRY[step_type][tool_name]
+            try:
+                tool_cls = get_tool(step_type, tool_name)
+            except KeyError:
+                result.status = "error"
+                result.error = f"UNKNOWN_TOOL:{step_type}/{tool_name}"
+                self._paused = True
+                return result
             tool = tool_cls(self.db, self.store)
 
             # Check if tool needs user input
@@ -82,9 +91,10 @@ class PipelineRunner:
 
             self.ctx = await tool.execute(self.ctx, params)
             result.status = "done"
-        except Exception as e:
+        except Exception:
             result.status = "error"
-            result.error = traceback.format_exc()
+            result.error = "TOOL_EXECUTION_FAILED"
+            logger.exception("pipeline tool failed: type=%s tool=%s", step_type, tool_name)
             self._paused = True
             return result
 

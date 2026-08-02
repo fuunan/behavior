@@ -10,7 +10,6 @@ from functools import lru_cache
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TEST_RUNTIME = PROJECT_ROOT / "data" / "test"
 TEST_RUNTIME.mkdir(parents=True, exist_ok=True)
-os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_RUNTIME / 'test_e2e.db'}"
 os.environ["BEHAVAPP_URL"] = "http://localhost:8000"
 
 TEST_DATA_DIR = str(PROJECT_ROOT / "tests" / "fixtures" / "videos")

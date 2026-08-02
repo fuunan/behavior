@@ -15,7 +15,6 @@ from backend.app.api.deps import get_current_user
 from backend.app.analysis.tracking_qc import tracking_coordinate_columns
 from backend.app.config import get_settings
 from backend.app.models.base import get_db
-from backend.app.models.experiment import AnalysisResult as DatabaseAnalysisResult
 from backend.app.models.artifact import Artifact
 from backend.app.models.experiment import Experiment, ExperimentMouse, ObservationUnit
 from backend.app.models.mouse import Mouse
@@ -36,6 +35,10 @@ from backend.app.schemas.workflow import (
 )
 from backend.app.services.workflow_service import WorkflowService
 from backend.app.services.analysis_run_service import AnalysisRunCoordinator
+from backend.app.services.result_visibility_service import (
+    result_state,
+    visible_analysis_payloads,
+)
 from backend.app.services.preprocessing_service import _materialize_video
 from backend.app.services.observation_service import ObservationService
 from backend.app.services.media_resolution_service import (
@@ -331,11 +334,21 @@ async def get_workflow(
             experiment.id, experiment.project_id, experiment.paradigm
         )
         for analysis in manifest.get("analyses", []):
+            if analysis.get("legacy_database_only"):
+                continue
             await AnalysisRunCoordinator(db).persist_available_analysis(
                 experiment, analysis
             )
-        experiment.status = manifest["state"]
-        await db.commit()
+        manifest["analyses"] = await visible_analysis_payloads(
+            db,
+            experiment,
+            manifest,
+        )
+        manifest["state"] = result_state(
+            experiment,
+            manifest,
+            manifest["analyses"],
+        )
         template = service.load_calibration_template(
             experiment.project_id, experiment.paradigm
         )
@@ -1704,40 +1717,18 @@ async def results(
         experiment.id, experiment.project_id, experiment.paradigm
     )
     for analysis in manifest.get("analyses", []):
+        if analysis.get("legacy_database_only"):
+            continue
         await AnalysisRunCoordinator(db).persist_available_analysis(
             experiment, analysis
         )
-    persisted = list((await db.execute(
-        select(DatabaseAnalysisResult)
-        .where(DatabaseAnalysisResult.experiment_id == experiment.id)
-        .order_by(DatabaseAnalysisResult.analysis_revision, DatabaseAnalysisResult.id)
-    )).scalars().all())
-    persisted_by_workflow_id = {
-        str((item.indicators or {}).get("__workflow_analysis_id") or ""): item
-        for item in persisted
-    }
-    latest_revision_by_mouse: dict[int, int] = {}
-    for item in persisted:
-        latest_revision_by_mouse[item.mouse_id] = max(
-            latest_revision_by_mouse.get(item.mouse_id, 0),
-            int(item.analysis_revision or 0),
-        )
-    analyses_payload = []
-    for analysis in manifest.get("analyses", []):
-        payload = dict(analysis)
-        database_result = persisted_by_workflow_id.get(str(analysis.get("id") or ""))
-        if database_result is not None:
-            revision = int(database_result.analysis_revision or 1)
-            payload["analysis_revision"] = revision
-            payload["result_record_id"] = database_result.id
-            payload["is_latest_revision"] = revision == latest_revision_by_mouse.get(
-                database_result.mouse_id, revision
-            )
-        analyses_payload.append(payload)
-    experiment.status = manifest["state"]
-    await db.commit()
+    analyses_payload = await visible_analysis_payloads(
+        db,
+        experiment,
+        manifest,
+    )
     return {
-        "state": manifest["state"],
+        "state": result_state(experiment, manifest, analyses_payload),
         "analyses": analyses_payload,
         "review_events": manifest["review_events"],
         "audit_log": manifest["audit_log"],

@@ -22,6 +22,8 @@ class BehaviorAppClient:
             timeout=600.0,
             trust_env=False,
         )
+        if token and http_client is not None:
+            self._client.headers.update(self._auth_headers())
 
     def _auth_headers(self) -> dict:
         if self._token:

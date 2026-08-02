@@ -206,7 +206,7 @@ def test_multimouse_recording_preprocess_then_assign(
     ).json()
     assert len(project_mice) == 4
 
-    sdk = BehaviorAppClient(http_client=client)
+    sdk = BehaviorAppClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
     assert len(sdk.preprocessing.list_outputs(project["id"])) == 4
     tools = client.post(
         "/api/v1/agent/mcp",
@@ -692,7 +692,7 @@ def test_three_chamber_batch_creates_twelve_manual_units_and_gates_analysis(
     assert [item["slot_key"] for item in after_delete["missing_slots"]] == [
         "phase2"
     ]
-    sdk = BehaviorAppClient(http_client=client)
+    sdk = BehaviorAppClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
     assert sdk.workflows.readiness(
         experiment["id"], mouse["id"]
     )["missing_slots"][0]["slot_key"] == "phase2"

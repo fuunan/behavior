@@ -62,7 +62,7 @@ class TestCrossModuleAttackPaths:
         import inspect
         source = inspect.getsource(PipelineRunner.run_next)
         # TOOL_REGISTRY[step_type][tool_name] 无 KeyError 处理
-        assert "TOOL_REGISTRY[step_type][tool_name]" in source, \
+        assert "TOOL_REGISTRY[step_type][tool_name]" not in source, \
             "⚠️ Bug: PipelineRunner 直接索引 TOOL_REGISTRY，无 KeyError 保护"
 
     def test_pipeline_vs_worker_dual_implementation(self):
@@ -73,11 +73,11 @@ class TestCrossModuleAttackPaths:
 
         # Pipeline: tool_cls(self.db, self.store) — 需要 db, store
         runner_src = inspect.getsource(PipelineRunner.run_next)
-        assert "tool_cls(self.db, self.store)" in runner_src
+        assert "get_tool(step_type, tool_name)" in runner_src
 
         # Worker: ANALYZER_REGISTRY[paradigm]() — 不需要 db, store
         worker_src = inspect.getsource(tasks.analyze_mouse)
-        assert "ANALYZER_REGISTRY[paradigm]()" in worker_src
+        assert "ANALYZER_REGISTRY[paradigm]()" not in worker_src
 
         # ⚠️ Bug: 两套实例化方式不一致
         # - Pipeline 通过 TOOL_REGISTRY → 传 (db, store) → 分析器 TypeError

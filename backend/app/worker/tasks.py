@@ -1,14 +1,11 @@
 """Celery 异步任务 — 视频处理 + 分析"""
 import asyncio
-import os
-import glob
-import pandas as pd
 from celery.utils.log import get_task_logger
 
 from backend.app.worker.celery_app import app
 from backend.app.pipeline.splitter import split_one_video
 from backend.app.pipeline.tracker import track_one_mouse
-from backend.app.analysis import ANALYZER_REGISTRY
+from backend.app.tools import PipelineContext, get_tool
 
 logger = get_task_logger(__name__)
 
@@ -60,11 +57,17 @@ def track_mouse(self, experiment_id: int, video_path: str, bg_dir: str, csv_dir:
 def analyze_mouse(self, experiment_id: int, csv_path: str, paradigm: str, params: dict):
     """分析单只小鼠数据"""
     logger.info(f"Analyze start: exp={experiment_id}, paradigm={paradigm}")
-    df = pd.read_csv(csv_path)
-    if paradigm not in ANALYZER_REGISTRY:
-        return {"experiment_id": experiment_id, "error": f"未知范式: {paradigm}"}
-    analyzer = ANALYZER_REGISTRY[paradigm]()
-    result = analyzer.analyze(df, params)
+    try:
+        tool_cls = get_tool("analyze", paradigm)
+        ctx = PipelineContext(experiment_id=experiment_id, project_id=0)
+        ctx.set("tracking_csv_path", csv_path)
+        ctx = asyncio.run(tool_cls().execute(ctx, params))
+        result = ctx.get("analysis_result")
+    except KeyError:
+        return {"experiment_id": experiment_id, "error": f"UNKNOWN_PARADIGM:{paradigm}"}
+    except Exception:
+        logger.exception("analysis worker failed: paradigm=%s", paradigm)
+        return {"experiment_id": experiment_id, "error": "ANALYSIS_FAILED"}
     return {
         "experiment_id": experiment_id,
         "mouse_id": result.mouse_id,

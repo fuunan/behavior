@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { prepareDatabase } from './database'
@@ -11,6 +11,10 @@ let videoPath: string
 let videoFolder: string
 let seedExperimentId: number
 let seedProjectId: number
+let seedMouseIds: number[]
+let emptyExperimentId: number
+let emptyRecordId: number
+let trackingCsv: string
 
 function windowsSqliteUrl(filePath: string) {
   return `sqlite+aiosqlite:///${filePath.replaceAll('\\', '/')}`
@@ -83,11 +87,30 @@ async function seedProject() {
       }),
     }))
   }
+  seedMouseIds = mice.map(mouse => mouse.id)
+  const emptyRecord = await api(`/mice/${seedMouseIds[0]}/experiments`, {
+    method: 'POST',
+    body: JSON.stringify({
+      name: '未分配入口验收',
+      paradigm: 'OF',
+      performed_at: '2026-07-25T10:00:00.000Z',
+    }),
+  })
+  emptyExperimentId = emptyRecord.experiment_id
+  emptyRecordId = emptyRecord.id
 }
 
 test.beforeAll(async () => {
   runtimeDir = mkdtempSync(path.join(tmpdir(), 'behaviorapp-preprocess-e2e-'))
   createSyntheticVideo()
+  trackingCsv = path.join(runtimeDir, 'tracking.csv')
+  writeFileSync(
+    trackingCsv,
+    [
+      'X,Y',
+      ...Array.from({ length: 16 }, (_, frame) => `${20 + frame * 2},${20 + frame}`),
+    ].join('\n'),
+  )
   const projectRoot = path.resolve(process.cwd(), '..')
   const databaseUrl = windowsSqliteUrl(
     path.join(runtimeDir, 'preprocessing-e2e.db'),
@@ -115,6 +138,14 @@ test.beforeAll(async () => {
 
 test.afterAll(() => {
   backend?.kill()
+})
+
+test('unassigned experiment sends the researcher to preprocessing instead of path import', async ({ page }) => {
+  await page.goto(`/workspace/${emptyExperimentId}?record_id=${emptyRecordId}`)
+  await expect(page.getByText('本条实验记录尚未分配视频')).toBeVisible()
+  await expect(page.getByPlaceholder('输入视频文件或文件夹路径')).not.toBeVisible()
+  await page.getByRole('button', { name: '进入视频预处理' }).click()
+  await expect(page.getByRole('heading', { name: '视频预处理' })).toBeVisible()
 })
 
 test('researcher preprocesses a multi-mouse video before assigning mice', async ({ page }) => {
@@ -225,4 +256,49 @@ test('researcher preprocesses a multi-mouse video before assigning mice', async 
   await expect(page.getByText('旷场装置标定')).toBeVisible()
   await expect(page.getByLabel('装置区域标定编辑器')).toBeVisible()
   await expect(page.getByText('导入与整理实验视频')).not.toBeVisible()
+
+  await page.getByRole('button', { name: '下一步：设置标尺' }).click()
+  const calibrationBox = await page.locator('rect[aria-label="比例标尺绘制层"]').boundingBox()
+  if (!calibrationBox) throw new Error('Calibration editor is not visible')
+  await page.mouse.move(
+    calibrationBox.x + calibrationBox.width * 0.3,
+    calibrationBox.y + calibrationBox.height * 0.5,
+  )
+  await page.mouse.down()
+  await page.mouse.move(
+    calibrationBox.x + calibrationBox.width * 0.7,
+    calibrationBox.y + calibrationBox.height * 0.5,
+    { steps: 8 },
+  )
+  await page.mouse.up()
+  await page.getByRole('button', { name: '保存标定并继续' }).click()
+
+  await expect(page.getByText('运行推荐分析方案')).toBeVisible()
+  await page.getByText('导入外部追踪结果', { exact: true }).click()
+  await page.locator('input[type="file"][accept*=".csv"]').setInputFiles(trackingCsv)
+  await expect(page.getByText('tracking.csv', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '使用追踪结果开始分析' }).click()
+  await expect(page.getByText('轨迹预览与质量检查')).toBeVisible()
+  await page.getByRole('button', { name: '查看分析结果' }).click()
+  await expect(page.getByText('旷场分析结果')).toBeVisible()
+  await page.getByRole('button', { name: '进入统计分析与绘图' }).click()
+
+  await expect(page.getByRole('heading', { name: '科研绘图' })).toBeVisible()
+  await page.getByRole('combobox', { name: '统计实验类型' }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: '旷场 (OF)' })
+    .click()
+  await page.getByRole('combobox', { name: '目标项目' }).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content')
+    .filter({ hasText: '预处理浏览器验收' })
+    .click()
+  await expect(page.getByText('已选择 1 / 1 只统计就绪小鼠')).toBeVisible()
+  await page.getByRole('button', { name: '创建统计数据集' }).click()
+  await expect(page.getByText('科研绘图工作区')).toBeVisible()
+  await page.getByRole('button', { name: '生成推荐图' }).click()
+  await expect(page.getByText('已渲染')).toBeVisible()
+  await expect(page.getByRole('img', { name: /behavioral outcomes/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: '数据 CSV' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '绘图配方' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '统计报告' })).toBeVisible()
 })

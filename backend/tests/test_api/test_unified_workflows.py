@@ -1,6 +1,8 @@
 """统一 REST、SDK 与 MCP 能力使用同一范式契约。"""
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import uuid
 
 from sdk import BehaviorAppClient
@@ -32,7 +34,7 @@ def test_rest_sdk_and_mcp_discover_the_same_five_paradigms(client, auth_headers)
     rest_codes = [item["code"] for item in rest.json()]
     assert rest_codes == ["OF", "NOR", "EPM", "3CT", "BARNES"]
 
-    sdk = BehaviorAppClient(http_client=client)
+    sdk = BehaviorAppClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
     assert [item["code"] for item in sdk.workflows.paradigms()] == rest_codes
     assert sdk.workflows.get(experiment["id"])["paradigm"] == "OF"
     of_definition = next(item for item in rest.json() if item["code"] == "OF")
@@ -182,3 +184,81 @@ def test_analysis_is_persisted_immediately_and_rerun_refreshes_latest_result(
     payload = second_dataset.json()
     assert {row["analysis_revision"] for row in payload["rows"]} == {2}
     assert payload["source_analysis_ids"] != first_dataset.json()["source_analysis_ids"]
+
+
+def test_results_fall_back_to_database_when_manifest_is_stale(
+    client, auth_headers
+):
+    """A replaced disk projection must not hide formal analysis rows."""
+    suffix = uuid.uuid4().hex[:8]
+    project = client.post(
+        "/api/v1/projects",
+        headers=auth_headers,
+        json={"name": f"manifest-recovery-{suffix}"},
+    ).json()
+    mouse = client.post(
+        f"/api/v1/mice?project_id={project['id']}",
+        headers=auth_headers,
+        json={"mouse_id": f"REC-{suffix}", "sex": "M", "genotype": "WT"},
+    ).json()
+    experiment = client.post(
+        f"/api/v1/experiments?project_id={project['id']}",
+        headers=auth_headers,
+        json={"name": "stale-manifest", "paradigm": "OF", "mouse_ids": [mouse["id"]]},
+    ).json()
+    definition = client.get(
+        "/api/v1/workflows/paradigms", headers=auth_headers
+    ).json()[0]
+    calibration = client.put(
+        f"/api/v1/workflows/experiments/{experiment['id']}/calibrations/experiment",
+        headers=auth_headers,
+        json={"config": definition["default_calibration"]},
+    )
+    assert calibration.status_code == 200, calibration.text
+    analyzed = client.post(
+        f"/api/v1/workflows/experiments/{experiment['id']}/analyze",
+        headers=auth_headers,
+        json={
+            "subject_label": mouse["mouse_id"],
+            "mouse_id": mouse["id"],
+            "tracking_data": [
+                {"X": 200 + index, "Y": 220 + index}
+                for index in range(60)
+            ],
+            "params": {"fps": 30, "total_min": 1},
+        },
+    )
+    assert analyzed.status_code == 200, analyzed.text
+
+    from backend.app.config import get_settings
+
+    manifest_path = (
+        Path(get_settings().file_storage_root)
+        / "experiments"
+        / str(experiment["id"])
+        / "workflow_manifest.json"
+    )
+    stale = json.loads(manifest_path.read_text(encoding="utf-8"))
+    stale.update({"project_id": -999, "state": "created", "analyses": []})
+    manifest_path.write_text(
+        json.dumps(stale, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    results = client.get(
+        f"/api/v1/workflows/experiments/{experiment['id']}/results",
+        headers=auth_headers,
+    )
+    assert results.status_code == 200, results.text
+    payload = results.json()
+    assert payload["state"] == "completed"
+    assert len(payload["analyses"]) == 1
+    assert payload["analyses"][0]["mouse_id"] == mouse["id"]
+    assert payload["analyses"][0]["legacy_database_only"] is False
+
+    experiment_after = client.get(
+        f"/api/v1/experiments/{experiment['id']}",
+        headers=auth_headers,
+    )
+    assert experiment_after.status_code == 200
+    assert experiment_after.json()["status"] == "completed"

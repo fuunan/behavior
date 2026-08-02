@@ -17,11 +17,9 @@ async def list_configs(
     user: User = Depends(get_current_user),
 ):
     """列出模板，可按范式过滤"""
-    q = select(PipelineConfig)
+    q = select(PipelineConfig).where(PipelineConfig.org_id == user.org_id)
     if paradigm:
         q = q.where(PipelineConfig.paradigm == paradigm)
-    else:
-        q = q.where(PipelineConfig.org_id == user.org_id)
     result = await db.execute(q)
     configs = result.scalars().all()
     return [
@@ -43,7 +41,9 @@ async def get_config(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(PipelineConfig).where(PipelineConfig.id == config_id))
+    result = await db.execute(select(PipelineConfig).where(
+        PipelineConfig.id == config_id, PipelineConfig.org_id == user.org_id
+    ))
     c = result.scalar_one_or_none()
     if not c:
         raise HTTPException(status_code=404, detail="模板不存在")
@@ -85,7 +85,9 @@ async def delete_config(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    result = await db.execute(select(PipelineConfig).where(PipelineConfig.id == config_id))
+    result = await db.execute(select(PipelineConfig).where(
+        PipelineConfig.id == config_id, PipelineConfig.org_id == user.org_id
+    ))
     c = result.scalar_one_or_none()
     if not c:
         raise HTTPException(status_code=404, detail="模板不存在")

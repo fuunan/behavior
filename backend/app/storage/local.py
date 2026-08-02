@@ -19,8 +19,9 @@ class PublishToken:
 
 
 class LocalFileStore(AbstractFileStore):
-    def __init__(self, root: str = "/data/files"):
+    def __init__(self, root: str = "/data/files", *, max_file_size: int = 512 * 1024 * 1024):
         self.root = Path(root).resolve()
+        self.max_file_size = max_file_size
 
     @staticmethod
     def _sha256(path: Path) -> str:
@@ -61,10 +62,31 @@ class LocalFileStore(AbstractFileStore):
             raise ValueError("storage_escape")
         return candidate
 
-    def save(self, local_path: str, store_key: str) -> str:
+    def save(self, local_path: str, store_key: str, *, replace: bool = False) -> str:
         dest = self._safe_path(store_key)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(local_path, dest)
+        source = Path(local_path)
+        if not source.is_file() or self._is_reparse(source):
+            raise ValueError("invalid_source_file")
+        if source.stat().st_size > self.max_file_size:
+            raise ValueError("file_too_large")
+        if os.path.lexists(dest) and not replace:
+            raise FileExistsError("save_failed")
+        fd, name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=dest.parent)
+        temporary = Path(name)
+        try:
+            with os.fdopen(fd, "wb") as target, source.open("rb") as source_handle:
+                shutil.copyfileobj(source_handle, target, length=1024 * 1024)
+                target.flush()
+                os.fsync(target.fileno())
+            if replace:
+                os.replace(temporary, dest)
+            else:
+                os.link(temporary, dest)
+                temporary.unlink()
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
         return str(dest)
 
     def get_path(self, store_key: str) -> Path | None:
@@ -75,10 +97,16 @@ class LocalFileStore(AbstractFileStore):
         return self._safe_path(store_key).exists()
 
     def delete(self, store_key: str) -> bool:
-        p = self._safe_path(store_key)
-        if p.is_file():
+        try:
+            p = self._safe_path(store_key)
+        except ValueError as error:
+            if str(error) == "storage_escape":
+                return False
+            raise
+        if p.is_file() and not self._is_reparse(p):
             p.unlink()
             return True
+        # Directories, links/junctions and absent paths are deliberate no-ops.
         return False
 
     def ensure_dir(self, store_key: str) -> Path:

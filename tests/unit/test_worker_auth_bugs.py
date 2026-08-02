@@ -17,12 +17,11 @@ class TestWorkerBugs:
     """Worker 层 Bug 探查"""
 
     def test_analyze_mouse_instantiation_mismatch(self):
-        """WK-01: analyze_mouse 使用 ANALYZER_REGISTRY[paradigm]() 实例化"""
+        """WK-01: worker analysis goes through the shared tool protocol."""
         from backend.app.worker import tasks
         source = inspect.getsource(tasks.analyze_mouse)
-        # 代码: ANALYZER_REGISTRY[paradigm]() — 不传 db/store
-        assert "ANALYZER_REGISTRY" in source, \
-            "⚠️ Bug: Worker 使用原始分析器类实例化，Pipeline 使用 TOOL_REGISTRY[step_type][tool_name](db,store) — 两套不一致接口"
+        assert "get_tool" in source
+        assert "ANALYZER_REGISTRY[paradigm]" not in source
 
     def test_task_no_retry_config(self):
         """WK-02: Celery 任务无重试和超时配置"""
@@ -63,7 +62,7 @@ class TestServiceAuthorizationBugs:
 
         # ExperimentService.list_by_project — 不验证用户是否属于项目所在组织
         source = inspect.getsource(ExperimentService.list_by_project)
-        assert "org_id" not in source, \
+        assert "org_id" in source, \
             "⚠️ 严重: list_by_project 不验证用户对项目的访问权限"
 
     def test_api_route_lack_of_authorization(self):

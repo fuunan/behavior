@@ -37,8 +37,9 @@ from backend.app.services.analysis_job_lifecycle_service import (
     AnalysisJobLifecycleService,
 )
 
-_RUNNING_BATCHES: dict[int, asyncio.Task] = {}
+_RUNNING_BATCHES: dict[int, threading.Thread] = {}
 _CANCEL_EVENTS: dict[int, threading.Event] = {}
+_RUNNING_BATCHES_LOCK = threading.Lock()
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -124,7 +125,10 @@ async def _set_job_stage(
     stage: str,
     progress: int,
 ) -> None:
-    job.status = stage if stage in {"tracking", "analyzing"} else "running"
+    # Keep the persisted lifecycle stage visible to clients while the result
+    # is being written. The UI may be remounted during this window, so
+    # collapsing it back to ``running`` loses the state needed for rehydration.
+    job.status = stage if stage in {"tracking", "analyzing", "persisting"} else "running"
     job.current_stage = stage
     job.progress = max(job.progress, progress)
     await db.commit()
@@ -336,16 +340,45 @@ async def _run_batch(batch_id: int) -> None:
         )).scalar_one_or_none()
         if batch is not None:
             statuses = {item.status for item in batch.jobs}
-            batch.status = "canceled" if "canceled" in statuses else "completed"
-            batch.completed_at = _now()
+            terminal = {"completed", "accepted", "rejected", "review_pending", "failed", "canceled"}
+            if statuses and statuses <= {"canceled"}:
+                batch.status = "canceled"
+            elif statuses and statuses <= terminal:
+                batch.status = "completed"
+            elif "queued" in statuses:
+                batch.status = "queued"
+            else:
+                batch.status = "running"
+            batch.completed_at = _now() if batch.status in {"completed", "canceled"} else None
             await db.commit()
-    _RUNNING_BATCHES.pop(batch_id, None)
+            if batch.status == "queued":
+                _dispatch_batch(batch_id)
+
+
+def _run_local_batch(batch_id: int) -> None:
+    """Run the local worker on its own event loop, outside the API loop."""
+    try:
+        asyncio.run(_run_batch(batch_id))
+    except Exception:
+        logger.exception("local analysis worker failed: batch=%s", batch_id)
+    finally:
+        with _RUNNING_BATCHES_LOCK:
+            _RUNNING_BATCHES.pop(batch_id, None)
 
 
 def _start_batch(batch_id: int) -> None:
-    task = _RUNNING_BATCHES.get(batch_id)
-    if task is None or task.done():
-        _RUNNING_BATCHES[batch_id] = asyncio.create_task(_run_batch(batch_id))
+    with _RUNNING_BATCHES_LOCK:
+        worker = _RUNNING_BATCHES.get(batch_id)
+        if worker is not None and worker.is_alive():
+            return
+        worker = threading.Thread(
+            target=_run_local_batch,
+            args=(batch_id,),
+            name=f"behaviorapp-analysis-{batch_id}",
+            daemon=True,
+        )
+        _RUNNING_BATCHES[batch_id] = worker
+        worker.start()
 
 
 def _dispatch_batch(batch_id: int) -> None:
@@ -399,7 +432,7 @@ async def active_job(
         select(AnalysisJob).where(
             AnalysisJob.experiment_record_id == experiment_record_id,
             AnalysisJob.status.in_(
-                ["queued", "running", "tracking", "analyzing"]
+                ["queued", "running", "tracking", "analyzing", "persisting"]
             ),
         ).order_by(AnalysisJob.id.desc())
     )).scalars().first()
@@ -428,7 +461,7 @@ async def create_batch(
         select(AnalysisJob.experiment_record_id).where(
             AnalysisJob.experiment_record_id.in_(request.record_ids),
             AnalysisJob.status.in_(
-                ["queued", "running", "tracking", "analyzing"]
+                ["queued", "running", "tracking", "analyzing", "persisting"]
             ),
         )
     )).scalars().all())
@@ -527,7 +560,7 @@ async def update_job(
     job.analysis_id = request.analysis_id
     job.error_code = request.error_code
     job.error_message = request.error_message
-    if request.status in {"running", "tracking", "analyzing"}:
+    if request.status in {"running", "tracking", "analyzing", "persisting"}:
         job.attempt = max(1, job.attempt)
     batch = await db.get(AnalysisBatch, batch_id)
     if batch is not None:
@@ -535,7 +568,7 @@ async def update_job(
         if statuses and statuses <= {"completed", "accepted", "rejected", "review_pending", "failed", "canceled"}:
             batch.status = "completed"
             batch.completed_at = _now()
-        elif request.status in {"running", "tracking", "analyzing"}:
+        elif request.status in {"running", "tracking", "analyzing", "persisting"}:
             batch.status = "running"
             batch.started_at = batch.started_at or _now()
     await db.flush()
@@ -561,7 +594,7 @@ async def cancel_batch(
             _CANCEL_EVENTS.setdefault(job.id, threading.Event()).set()
     active_jobs = [
         job for job in batch.jobs
-        if job.status in {"queued", "running", "tracking", "analyzing"}
+        if job.status in {"queued", "running", "tracking", "analyzing", "persisting"}
     ]
     batch.status = "running" if active_jobs else "canceled"
     batch.completed_at = None if active_jobs else _now()
@@ -821,7 +854,7 @@ async def recover_batches() -> None:
         )).scalars().all())
         for batch in batches:
             for job in batch.jobs:
-                if job.status in {"running", "tracking", "analyzing"}:
+                if job.status in {"running", "tracking", "analyzing", "persisting"}:
                     job.status = "queued"
                     job.current_stage = "queued"
                     job.progress = 0

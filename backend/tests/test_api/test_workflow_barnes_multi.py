@@ -11,12 +11,8 @@ from backend.app.services.media_resolution_service import AssignedMediaResolver
 from backend.app.storage.local import LocalFileStore
 
 
-_TEST_LOOP = asyncio.new_event_loop()
-
-
 def _run(coroutine):
-    asyncio.set_event_loop(_TEST_LOOP)
-    return _TEST_LOOP.run_until_complete(coroutine)
+    return asyncio.run(coroutine)
 
 
 def _analysis(count: int = 13) -> dict:

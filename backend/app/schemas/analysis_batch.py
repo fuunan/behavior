@@ -18,7 +18,7 @@ class AnalysisBatchCreate(BaseModel):
 
 class AnalysisJobUpdate(BaseModel):
     status: Literal[
-        "queued", "running", "tracking", "analyzing", "review_pending",
+        "queued", "running", "tracking", "analyzing", "persisting", "review_pending",
         "completed", "accepted", "rejected", "failed", "canceled",
     ]
     progress: int = Field(default=0, ge=0, le=100)

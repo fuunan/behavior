@@ -29,6 +29,11 @@ export function moduleKey(pathname: string): ModuleKey {
 }
 
 function ModuleRoutes({ module, location }: { module: ModuleKey; location: Location }) {
+  // Module pages are intentionally cached so background analysis jobs keep
+  // polling while the researcher visits another module. Pass the outer
+  // router key to cached experiment workspaces so they can refresh durable
+  // workflow state when the researcher returns.
+  const refreshKey = useLocation().key
   if (module === 'dashboard') return <DashboardPage />
   if (module === 'colony') {
     return (
@@ -37,7 +42,10 @@ function ModuleRoutes({ module, location }: { module: ModuleKey; location: Locat
         <Route path="experiments" element={<Navigate to="/colony" replace />} />
         <Route path="analysis/:experimentId" element={<AnalysisPage />} />
         <Route path="barnes/:experimentId" element={<BarnesWorkflowPage />} />
-        <Route path="workspace/:experimentId" element={<ExperimentWorkspacePage />} />
+        <Route
+          path="workspace/:experimentId"
+          element={<ExperimentWorkspacePage refreshKey={refreshKey} />}
+        />
       </Routes>
     )
   }

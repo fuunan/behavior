@@ -1,4 +1,5 @@
 """流水线服务 — 编排 split→track→analyze→aggregate→export"""
+import asyncio
 import os
 import glob
 import pandas as pd
@@ -15,6 +16,16 @@ from backend.app.models.preprocessing import AssetAssignment, PreprocessOutput
 from backend.app.services.media_resolution_service import AssignedMediaResolver
 
 
+def _analyze_csv(analyzer_cls, csv_path: str, params: dict) -> dict:
+    df = pd.read_csv(csv_path)
+    result = analyzer_cls().analyze(df, params)
+    return {
+        "mouse_id": result.mouse_id,
+        "indicators": result.indicators,
+        "errors": result.errors,
+    }
+
+
 class PipelineService:
     def __init__(self, db: AsyncSession, file_store: LocalFileStore | None = None):
         self.db = db
@@ -27,7 +38,9 @@ class PipelineService:
         exp_dir = self.store.ensure_dir(f"experiments/{experiment_id}")
         results = []
         for vpath in raw_video_paths:
-            ids, outputs, skip_info = split_one_video(vpath, str(exp_dir))
+            ids, outputs, skip_info = await asyncio.to_thread(
+                split_one_video, vpath, str(exp_dir)
+            )
             results.append({
                 "video": os.path.basename(vpath),
                 "mouse_ids": ids,
@@ -80,8 +93,8 @@ class PipelineService:
             video_assets[str(media_path)] = str(mask_path) if mask_path else None
         for vpath, mask_path in video_assets.items():
             name = os.path.basename(vpath).rsplit('.', 1)[0]
-            name, ok = track_one_mouse(
-                vpath, str(exp_dir), str(exp_dir), mask_path
+            name, ok = await asyncio.to_thread(
+                track_one_mouse, vpath, str(exp_dir), str(exp_dir), mask_path
             )
             results.append({
                 "mouse_id": name,
@@ -99,7 +112,7 @@ class PipelineService:
         if not exp_dir:
             return [{"error": "实验目录不存在"}]
 
-        csv_files = glob.glob(str(exp_dir / "*.csv"))
+        csv_files = await asyncio.to_thread(glob.glob, str(exp_dir / "*.csv"))
         if paradigm not in ANALYZER_REGISTRY:
             return [{"error": f"未知范式: {paradigm}"}]
 
@@ -108,14 +121,7 @@ class PipelineService:
 
         for csv_path in csv_files:
             try:
-                df = pd.read_csv(csv_path)
-                analyzer = analyzer_cls()
-                result = analyzer.analyze(df, params)
-                results.append({
-                    "mouse_id": result.mouse_id,
-                    "indicators": result.indicators,
-                    "errors": result.errors,
-                })
+                results.append(await asyncio.to_thread(_analyze_csv, analyzer_cls, csv_path, params))
             except Exception as e:
                 results.append({"mouse_id": os.path.basename(csv_path), "error": str(e)})
 
@@ -124,7 +130,7 @@ class PipelineService:
         combined_path = analyzed_dir / "indicator.csv"
         rows = [{"mouse_id": r["mouse_id"], **r.get("indicators", {})} for r in results if "indicators" in r]
         if rows:
-            pd.DataFrame(rows).to_csv(combined_path, index=False)
+            await asyncio.to_thread(pd.DataFrame(rows).to_csv, combined_path, index=False)
 
         return results
 
@@ -189,7 +195,7 @@ class PipelineService:
         for eid in ids:
             indicator_path = self.store.get_path(f"experiments/{eid}/analyzed/indicator.csv")
             if indicator_path and indicator_path.exists():
-                df = pd.read_csv(indicator_path)
+                df = await asyncio.to_thread(pd.read_csv, indicator_path)
                 df["experiment_id"] = eid
                 rows.append(df)
         if not rows:
@@ -214,15 +220,44 @@ class PipelineService:
         if combined is None or combined.empty:
             raise ValueError("所选实验尚无可导出的正式分析结果")
 
+        export_dir = self.store.ensure_dir("exports")
         if output_path:
-            out = output_path
+            requested = Path(output_path)
+            if (
+                requested.is_absolute()
+                or "\\" in output_path
+                or output_path.startswith("//")
+                or (len(output_path) >= 2 and output_path[1] == ":")
+                or any(part in ("", ".", "..") for part in output_path.split("/"))
+            ):
+                raise ValueError("invalid_export_path")
+            out_path = export_dir.joinpath(*output_path.split("/"))
+            resolved_parent = out_path.parent.resolve()
+            export_root = export_dir.resolve()
+            if resolved_parent != export_root and export_root not in resolved_parent.parents:
+                raise ValueError("invalid_export_path")
+            if any(part.is_symlink() or self.store._is_reparse(part) for part in out_path.parents if part.exists()):
+                raise ValueError("invalid_export_path")
+            if os.path.lexists(out_path) and self.store._is_reparse(out_path):
+                raise ValueError("invalid_export_path")
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out = str(out_path)
         else:
-            out = str(self.store.ensure_dir("exports") / f"export_{'_'.join(str(i) for i in experiment_ids)}.csv")
+            stem = f"export_{'_'.join(str(i) for i in experiment_ids)}"
+            out_path = export_dir / f"{stem}.csv"
+            suffix = 1
+            while out_path.exists():
+                out_path = export_dir / f"{stem}_{suffix}.csv"
+                suffix += 1
+            out = str(out_path)
+
+        if Path(out).exists() or os.path.lexists(out):
+            raise FileExistsError("export_exists")
 
         if format == "tidy":
             id_vars = ['mouse_id', 'experiment_id']
             tidy = pd.melt(combined, id_vars=id_vars, var_name='indicator', value_name='value')
-            tidy.to_csv(out, index=False)
+            await asyncio.to_thread(tidy.to_csv, out, index=False)
         else:
-            combined.to_csv(out, index=False)
+            await asyncio.to_thread(combined.to_csv, out, index=False)
         return out

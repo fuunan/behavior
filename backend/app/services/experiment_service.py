@@ -11,20 +11,25 @@ from backend.app.models.experiment import (
 )
 from backend.app.models.mouse import Mouse
 from backend.app.models.preprocessing import AssetAssignment
+from backend.app.models.project import Project
+from backend.app.models.user import User
 
 
 class ExperimentService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def list_by_project(self, project_id: int) -> list[Experiment]:
+    async def list_by_project(self, user: User, project_id: int) -> list[Experiment]:
         result = await self.db.execute(
-            select(Experiment).where(Experiment.project_id == project_id).order_by(Experiment.created_at.desc())
+            select(Experiment).join(Project, Project.id == Experiment.project_id).where(
+                Experiment.project_id == project_id, Project.org_id == user.org_id
+            ).order_by(Experiment.created_at.desc())
         )
         return list(result.scalars().all())
 
     async def create(
         self,
+        user: User,
         project_id: int,
         name: str,
         paradigm: str,
@@ -34,6 +39,12 @@ class ExperimentService:
         created_by: int = None,
         mouse_ids: list[int] | None = None,
     ) -> Experiment:
+        if user is not None:
+            project = await self.db.execute(
+                select(Project.id).where(Project.id == project_id, Project.org_id == user.org_id)
+            )
+            if project.scalar_one_or_none() is None:
+                raise ValueError("project_not_found")
         exp = Experiment(
             project_id=project_id,
             name=name,
@@ -53,22 +64,28 @@ class ExperimentService:
             await self.set_mice(exp, mouse_ids, performed_at=performed_at)
         return exp
 
-    async def get(self, experiment_id: int) -> Experiment | None:
-        result = await self.db.execute(select(Experiment).where(Experiment.id == experiment_id))
+    async def get(self, user: User, experiment_id: int) -> Experiment | None:
+        result = await self.db.execute(
+            select(Experiment).join(Project, Project.id == Experiment.project_id).where(
+                Experiment.id == experiment_id, Project.org_id == user.org_id
+            )
+        )
         return result.scalar_one_or_none()
 
-    async def delete(self, experiment_id: int) -> bool:
-        exp = await self.get(experiment_id)
+    async def delete(self, user: User, experiment_id: int) -> bool:
+        exp = await self.get(user, experiment_id)
         if not exp:
             return False
         await self.db.delete(exp)
         return True
 
-    async def list_mice(self, experiment_id: int) -> list[Mouse]:
+    async def list_mice(self, user: User, experiment_id: int) -> list[Mouse]:
         result = await self.db.execute(
             select(Mouse)
             .join(ExperimentMouse, ExperimentMouse.mouse_id == Mouse.id)
-            .where(ExperimentMouse.experiment_id == experiment_id)
+            .join(Experiment, Experiment.id == ExperimentMouse.experiment_id)
+            .join(Project, Project.id == Experiment.project_id)
+            .where(ExperimentMouse.experiment_id == experiment_id, Project.org_id == user.org_id)
             .order_by(Mouse.mouse_id)
         )
         return list(result.scalars().all())
@@ -139,13 +156,14 @@ class ExperimentService:
         return mice
 
     async def list_mouse_records(
-        self, mouse_id: int
+        self, user: User, mouse_id: int
     ) -> list[tuple[ExperimentMouse, Experiment, Mouse]]:
         result = await self.db.execute(
             select(ExperimentMouse, Experiment, Mouse)
             .join(Experiment, Experiment.id == ExperimentMouse.experiment_id)
             .join(Mouse, Mouse.id == ExperimentMouse.mouse_id)
-            .where(ExperimentMouse.mouse_id == mouse_id)
+            .join(Project, Project.id == Experiment.project_id)
+            .where(ExperimentMouse.mouse_id == mouse_id, Project.org_id == user.org_id)
             .order_by(
                 ExperimentMouse.performed_at.desc(),
                 Experiment.experiment_date.desc(),
@@ -175,14 +193,15 @@ class ExperimentService:
         return rows
 
     async def list_project_records(
-        self, project_id: int
+        self, user: User, project_id: int
     ) -> list[tuple[ExperimentMouse, Experiment, Mouse]]:
         """列出项目中的逐鼠实验记录，不把共享批次当作选择单位。"""
         result = await self.db.execute(
             select(ExperimentMouse, Experiment, Mouse)
             .join(Experiment, Experiment.id == ExperimentMouse.experiment_id)
             .join(Mouse, Mouse.id == ExperimentMouse.mouse_id)
-            .where(Experiment.project_id == project_id)
+            .join(Project, Project.id == Experiment.project_id)
+            .where(Experiment.project_id == project_id, Project.org_id == user.org_id)
             .order_by(
                 ExperimentMouse.performed_at.desc(),
                 Experiment.experiment_date.desc(),
@@ -205,6 +224,7 @@ class ExperimentService:
         params: dict | None = None,
         extra_data: dict | None = None,
         created_by: int | None = None,
+        user: User,
     ) -> ExperimentMouse:
         from backend.app.paradigms import get_paradigm_definition
 
@@ -213,6 +233,7 @@ class ExperimentService:
         if mouse.birth_date and performed_at.date() < mouse.birth_date:
             raise ValueError("实验时间不能早于小鼠出生日期")
         experiment = await self.create(
+            user=user,
             project_id=mouse.project_id,
             name=name,
             paradigm=normalized_paradigm,
@@ -241,15 +262,17 @@ class ExperimentService:
         return record
 
     async def get_mouse_record(
-        self, mouse_id: int, record_id: int
+        self, user: User, mouse_id: int, record_id: int
     ) -> tuple[ExperimentMouse, Experiment, Mouse] | None:
         result = await self.db.execute(
             select(ExperimentMouse, Experiment, Mouse)
             .join(Experiment, Experiment.id == ExperimentMouse.experiment_id)
             .join(Mouse, Mouse.id == ExperimentMouse.mouse_id)
+            .join(Project, Project.id == Experiment.project_id)
             .where(
                 ExperimentMouse.id == record_id,
                 ExperimentMouse.mouse_id == mouse_id,
+                Project.org_id == user.org_id,
             )
         )
         return result.one_or_none()
@@ -280,11 +303,12 @@ class ExperimentService:
 
     async def update_mouse_record(
         self,
+        user: User,
         mouse_id: int,
         record_id: int,
         **updates,
     ) -> ExperimentMouse | None:
-        row = await self.get_mouse_record(mouse_id, record_id)
+        row = await self.get_mouse_record(user, mouse_id, record_id)
         if row is None:
             return None
         record, experiment, mouse = row
@@ -344,8 +368,8 @@ class ExperimentService:
         await self.db.flush()
         return record
 
-    async def delete_mouse_record(self, mouse_id: int, record_id: int) -> bool:
-        row = await self.get_mouse_record(mouse_id, record_id)
+    async def delete_mouse_record(self, user: User, mouse_id: int, record_id: int) -> bool:
+        row = await self.get_mouse_record(user, mouse_id, record_id)
         if row is None:
             return False
         record, _experiment, _mouse = row

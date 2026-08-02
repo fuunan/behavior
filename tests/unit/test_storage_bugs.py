@@ -104,7 +104,7 @@ class TestLocalFileStoreOtherBugs:
         except Exception:
             pass
 
-    def test_save_overwrites_existing_file(self, store, tmp_path):
+    def test_save_does_not_overwrite_existing_file_by_default(self, store, tmp_path):
         """save() 无防覆盖机制"""
         src1 = tmp_path / "v1.txt"
         src1.write_text("version 1")
@@ -113,7 +113,9 @@ class TestLocalFileStoreOtherBugs:
         src2.write_text("version 2")
 
         store.save(str(src1), "same_key.txt")
-        store.save(str(src2), "same_key.txt")
+        with pytest.raises(FileExistsError, match="save_failed"):
+            store.save(str(src2), "same_key.txt")
+        store.save(str(src2), "same_key.txt", replace=True)
 
         path = store.get_path("same_key.txt")
         assert path is not None

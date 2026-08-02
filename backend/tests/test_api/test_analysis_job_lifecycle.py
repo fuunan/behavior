@@ -2,6 +2,8 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import time
+import threading
 import uuid
 
 
@@ -200,3 +202,30 @@ def test_cancel_request_is_acknowledged_by_worker(client, auth_headers):
     )
     assert canceled.status_code == 200
     assert canceled.json()["status"] == "canceled"
+
+
+def test_standalone_dispatch_runs_outside_api_event_loop(monkeypatch):
+    import backend.app.api.v1.analysis_batches as batches
+
+    started = threading.Event()
+    finished = threading.Event()
+
+    async def fake_run(batch_id):
+        assert batch_id == 42
+        started.set()
+        await asyncio.sleep(0.05)
+        finished.set()
+
+    monkeypatch.setattr(batches, "_run_batch", fake_run)
+    begin = time.perf_counter()
+    batches._start_batch(42)
+    elapsed = time.perf_counter() - begin
+    assert elapsed < 0.05
+    assert started.wait(1)
+    assert finished.wait(1)
+    with batches._RUNNING_BATCHES_LOCK:
+        worker = batches._RUNNING_BATCHES.get(42)
+    assert worker is not None
+    worker.join(1)
+    with batches._RUNNING_BATCHES_LOCK:
+        assert 42 not in batches._RUNNING_BATCHES

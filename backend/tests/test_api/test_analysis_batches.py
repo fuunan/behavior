@@ -120,6 +120,33 @@ def test_analysis_job_can_be_rediscovered_by_record_and_canceled(
     assert active.status_code == 200
     assert active.json()["job"]["id"] == batch["jobs"][0]["id"]
 
+    persisting = client.patch(
+        f"/api/v1/analysis-batches/{batch['id']}/jobs/{batch['jobs'][0]['id']}",
+        headers=auth_headers,
+        json={
+            "status": "persisting",
+            "progress": 96,
+            "current_stage": "persisting",
+        },
+    )
+    assert persisting.status_code == 200, persisting.text
+    active_during_persist = client.get(
+        "/api/v1/analysis-batches/active-job",
+        headers=auth_headers,
+        params={"experiment_record_id": record["id"]},
+    )
+    assert active_during_persist.status_code == 200
+    assert active_during_persist.json()["job"]["status"] == "persisting"
+
+    # Persistence is a protected finalization window. Put this synthetic job
+    # back in the queued state before exercising the cancellation contract.
+    reset = client.patch(
+        f"/api/v1/analysis-batches/{batch['id']}/jobs/{batch['jobs'][0]['id']}",
+        headers=auth_headers,
+        json={"status": "queued", "progress": 0, "current_stage": "queued"},
+    )
+    assert reset.status_code == 200, reset.text
+
     canceled = client.post(
         f"/api/v1/analysis-batches/{batch['id']}/cancel",
         headers=auth_headers,

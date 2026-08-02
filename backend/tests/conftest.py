@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 import os
 import tempfile
+import asyncio
 
 TEST_RUNTIME = Path(__file__).resolve().parents[2] / "data" / "test"
 TEST_RUNTIME.mkdir(parents=True, exist_ok=True)
@@ -36,6 +37,7 @@ def migrated_test_database():
     if report.state in {"empty", "revision_mismatch"}:
         upgrade_database(database_url)
     yield
+    asyncio.run(engine.dispose())
 
 
 @pytest.fixture

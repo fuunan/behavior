@@ -98,7 +98,11 @@ function parseTrackingCsv(text: string) {
   })
 }
 
-export default function ExperimentWorkspacePage() {
+export default function ExperimentWorkspacePage({
+  refreshKey,
+}: {
+  refreshKey?: string
+}) {
   const { experimentId } = useParams<{ experimentId: string }>()
   const [searchParams] = useSearchParams()
   const recordId = Number(searchParams.get('record_id') || 0)
@@ -143,6 +147,8 @@ export default function ExperimentWorkspacePage() {
           : `/colony?project_id=${experiment.project_id}`,
       )}
       onPlot={() => navigate('/plotting')}
+      onOpenPreprocessing={() => navigate('/preprocessing')}
+      refreshKey={refreshKey}
       selectedMouseId={selectedMouseId}
       experimentRecordId={recordId}
     />
@@ -154,6 +160,8 @@ function GenericWorkspace({
   definition,
   onBack,
   onPlot,
+  onOpenPreprocessing,
+  refreshKey,
   selectedMouseId,
   experimentRecordId,
 }: {
@@ -161,6 +169,8 @@ function GenericWorkspace({
   definition: ParadigmDefinition
   onBack: () => void
   onPlot: () => void
+  onOpenPreprocessing: () => void
+  refreshKey?: string
   selectedMouseId?: number
   experimentRecordId: number
 }) {
@@ -254,26 +264,33 @@ function GenericWorkspace({
       } else if (workflow.calibration_template) {
         setCalibrationConfig(workflow.calibration_template)
       }
-      if (workflow.state === 'imported') {
-        setStep(1)
-        setMaxReachableStep(1)
-      }
-      if (workflow.state === 'calibrated') {
-        setStep(2)
-        setMaxReachableStep(2)
-      }
-      if (workflow.state === 'review_pending') {
-        setStep(3)
-        setMaxReachableStep(3)
-      }
+
+      // A worker can finish writing the analysis before the experiment
+      // manifest state is committed. When the page is reopened in that
+      // interval, the result list is the durable source of truth and should
+      // take the researcher to review instead of back to the analysis form.
+      const visibleMouseId = selectedMouseId || mice[0]?.id
+      const hasAvailableResult = (workflowResults.analyses || []).some(
+        (item: any) => Number(item.mouse_id) === Number(visibleMouseId)
+          && ['available', 'accepted'].includes(item.review_status),
+      )
       if (workflow.state === 'completed') {
         setStep(4)
         setMaxReachableStep(4)
+      } else if (workflow.state === 'review_pending' || hasAvailableResult) {
+        setStep(3)
+        setMaxReachableStep(current => Math.max(current, 4))
+      } else if (workflow.state === 'calibrated') {
+        setStep(2)
+        setMaxReachableStep(2)
+      } else if (workflow.state === 'imported') {
+        setStep(1)
+        setMaxReachableStep(1)
       }
     }).catch(() => {
       setExperimentMice([])
     })
-  }, [experiment.id])
+  }, [experiment.id, refreshKey])
 
   useEffect(() => {
     if (!experimentRecordId) return
@@ -282,7 +299,7 @@ function GenericWorkspace({
         if (job) setAnalysisJob(job)
       })
       .catch(() => undefined)
-  }, [experimentRecordId])
+  }, [experimentRecordId, refreshKey])
 
   useAnalysisJobPolling({ job: analysisJob, onUpdate: setAnalysisJob })
 
@@ -569,6 +586,10 @@ function GenericWorkspace({
     (item: any) => String(item.id) === String(selectedAnalysisId),
   ) || latestAvailableAnalysis || latestAnalysis
   const resultAnalysis = displayedAnalysis
+  const hasDisplayedTracking = Boolean(
+    displayedAnalysis?.tracking_artifacts
+    && Object.keys(displayedAnalysis.tracking_artifacts).length,
+  )
   const qualityEvents = (results.review_events || []).filter(
     (event: any) => (
       event.analysis_id === displayedAnalysis?.id
@@ -662,43 +683,18 @@ function GenericWorkspace({
       </Card>
 
       {step === 0 && (
-        <Card title="导入与整理实验视频">
-          <Paragraph type="secondary">
-            选择视频或文件夹，系统自动生成受试者与阶段清单；确认前可以直接修正。
-          </Paragraph>
-          {!experimentMice.length && (
-            <Alert
-              type="warning"
-              showIcon
-              message="本实验尚未选择小鼠"
-              description="可以继续使用文字受试者标签，但分析结果不会回写鼠库。建议返回实验列表重新创建并选择小鼠。"
-              style={{ marginBottom: 16 }}
-            />
-          )}
-          <Space.Compact style={{ width: '100%', maxWidth: 860 }}>
-            <Input
-              prefix={<FolderOpenOutlined />}
-              placeholder="输入视频文件或文件夹路径"
-              value={folderPath}
-              onChange={event => setFolderPath(event.target.value)}
-              onPressEnter={preview}
-            />
-            <Button type="primary" loading={busy} onClick={preview}>读取路径</Button>
-          </Space.Compact>
-          {!!rows.length && (
-            <>
-              <Row gutter={12} style={{ margin: '20px 0 14px' }}>
-                <GridCol span={8}><Card size="small"><Statistic title="视频" value={summary.video_count || rows.length} /></Card></GridCol>
-                <GridCol span={8}><Card size="small"><Statistic title="受试者" value={summary.subject_count || subjects.length} /></Card></GridCol>
-                <GridCol span={8}><Card size="small"><Statistic title="待确认" value={summary.needs_confirmation || 0} /></Card></GridCol>
-              </Row>
-              <Table rowKey="id" size="small" columns={importColumns} dataSource={rows} pagination={{ pageSize: 8 }} />
-              <div className="workflow-actions">
-                <Text type="secondary">同盘默认硬链接，跨盘默认复制；可由接口改为引用</Text>
-                <Button type="primary" loading={busy} onClick={confirmImport}>确认并进入标定</Button>
-              </div>
-            </>
-          )}
+        <Card title="本条实验记录尚未分配视频">
+          <Alert
+            type="info"
+            showIcon
+            message="请先完成视频预处理和人工分配"
+            description="视频预处理工作台会先生成可辨认的标准视频子单元，再由你选择小鼠、实验记录和输入槽位。完成分配后，从这里继续进行装置标定、追踪和分析。"
+            action={(
+              <Button type="primary" onClick={onOpenPreprocessing}>
+                进入视频预处理
+              </Button>
+            )}
+          />
         </Card>
       )}
 
@@ -1155,17 +1151,26 @@ function GenericWorkspace({
                     />
                   )}
                 >
-                  <TrajectoryReviewPlayer
-                    experimentId={experiment.id}
-                    analysisId={displayedAnalysis.id}
-                    onCorrectionSaved={async next => {
-                      setAnalysis(next)
-                      setResults(await getWorkflowResults(experiment.id))
-                      setSelectedAnalysisId(String(next.id))
-                      setStep(3)
-                      setMaxReachableStep(current => Math.max(current, 4))
-                    }}
-                  />
+                  {hasDisplayedTracking ? (
+                    <TrajectoryReviewPlayer
+                      experimentId={experiment.id}
+                      analysisId={displayedAnalysis.id}
+                      onCorrectionSaved={async next => {
+                        setAnalysis(next)
+                        setResults(await getWorkflowResults(experiment.id))
+                        setSelectedAnalysisId(String(next.id))
+                        setStep(3)
+                        setMaxReachableStep(current => Math.max(current, 4))
+                      }}
+                    />
+                  ) : (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      message="历史指标结果已恢复，但原始轨迹载体不可用"
+                      description="该版本仍可用于指标查看、统计与绘图；由于历史结果没有可回指的轨迹文件，当前页面不生成伪造的轨迹预览。"
+                    />
+                  )}
                 </Card>
               </GridCol>
               <GridCol xs={24} lg={8}>
@@ -1336,9 +1341,18 @@ function GenericWorkspace({
                 <GridCol xs={24} lg={12}>
                   <Card size="small" title="完整静态轨迹">
                     <img
-                      src={resultTrajectoryUrl}
+                      src={hasDisplayedTracking ? resultTrajectoryUrl : ''}
+                      style={{ display: hasDisplayedTracking ? undefined : 'none' }}
                       alt="最终分析轨迹图"
                     />
+                    {!hasDisplayedTracking && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        message="该历史版本没有可用轨迹文件"
+                        description="指标结果已从正式结果表恢复，轨迹预览与热图需要原始追踪 CSV。"
+                      />
+                    )}
                     <Space wrap style={{ marginTop: 12 }}>
                       <Tag color={resultAnalysis.is_latest_revision === false ? 'orange' : 'green'}>
                         {resultAnalysis.is_latest_revision === false ? '历史分析版本' : '当前分析版本'}
@@ -1370,7 +1384,19 @@ function GenericWorkspace({
                 </GridCol>
                 <GridCol xs={24} lg={12}>
                   <Card size="small" title="活动热度图">
-                    <img src={resultHeatmapUrl} alt="活动位置热度图" />
+                    <img
+                      src={hasDisplayedTracking ? resultHeatmapUrl : ''}
+                      alt="活动位置热度图"
+                      style={{ display: hasDisplayedTracking ? undefined : 'none' }}
+                    />
+                    {!hasDisplayedTracking && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        message="暂无可生成的热图"
+                        description="当前版本只恢复了正式指标数据。"
+                      />
+                    )}
                     <Paragraph type="secondary" style={{ margin: '12px 0 0' }}>
                       暖色表示停留密度较高。热度图使用当前轨迹生成，断轨区间不会被自动补线。
                     </Paragraph>

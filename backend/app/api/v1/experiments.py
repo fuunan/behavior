@@ -64,7 +64,7 @@ async def list_experiments(
     user: User = Depends(get_current_user),
 ):
     svc = ExperimentService(db)
-    exps = await svc.list_by_project(project_id)
+    exps = await svc.list_by_project(user, project_id)
     return [
         ExperimentResponse(
             id=e.id, project_id=e.project_id, name=e.name,
@@ -92,6 +92,7 @@ async def create_experiment(
     svc = ExperimentService(db)
     try:
         exp = await svc.create(
+            user=user,
             project_id=project_id,
             name=req.name,
             paradigm=req.paradigm.upper(),
@@ -121,7 +122,7 @@ async def list_project_experiment_records(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    rows = await ExperimentService(db).list_project_records(project_id)
+    rows = await ExperimentService(db).list_project_records(user, project_id)
     return [
         _record_response(record, experiment, mouse)
         for record, experiment, mouse in rows
@@ -135,7 +136,7 @@ async def get_experiment(
     user: User = Depends(get_current_user),
 ):
     svc = ExperimentService(db)
-    exp = await svc.get(experiment_id)
+    exp = await svc.get(user, experiment_id)
     if not exp:
         raise HTTPException(status_code=404, detail="实验不存在")
     return ExperimentResponse(
@@ -153,7 +154,7 @@ async def delete_experiment(
     user: User = Depends(get_current_user),
 ):
     svc = ExperimentService(db)
-    ok = await svc.delete(experiment_id)
+    ok = await svc.delete(user, experiment_id)
     if not ok:
         raise HTTPException(status_code=404, detail="实验不存在")
 
@@ -177,9 +178,9 @@ async def list_experiment_mice(
     user: User = Depends(get_current_user),
 ):
     svc = ExperimentService(db)
-    if await svc.get(experiment_id) is None:
+    if await svc.get(user, experiment_id) is None:
         raise HTTPException(status_code=404, detail="实验不存在")
-    return [_subject_response(mouse) for mouse in await svc.list_mice(experiment_id)]
+    return [_subject_response(mouse) for mouse in await svc.list_mice(user, experiment_id)]
 
 
 @router.put("/{experiment_id}/mice", response_model=list[ExperimentSubjectResponse], summary="设置实验小鼠")
@@ -190,7 +191,7 @@ async def set_experiment_mice(
     user: User = Depends(get_current_user),
 ):
     svc = ExperimentService(db)
-    experiment = await svc.get(experiment_id)
+    experiment = await svc.get(user, experiment_id)
     if experiment is None:
         raise HTTPException(status_code=404, detail="实验不存在")
     try:

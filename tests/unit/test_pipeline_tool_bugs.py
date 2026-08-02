@@ -87,11 +87,12 @@ class TestToolRegistryBugs:
         original_tool = current_splits.get("four_way")
 
         # 注册同名工具（会静默覆盖）
-        register_tool("split", "four_way", FakeSplitTool)
+        with pytest.raises((TypeError, ValueError)):
+            register_tool("split", "four_way", FakeSplitTool)
 
         # 检查是否被覆盖
         new_tool = TOOL_REGISTRY["split"].get("four_way")
-        assert new_tool is FakeSplitTool, "⚠️ Bug: register_tool静默覆盖同名工具，无冲突检测"
+        assert new_tool is original_tool
 
         # 恢复原始注册
         if original_tool is not None:
@@ -117,7 +118,7 @@ class TestPipelineRunnerBugs:
         # 验证 KeyError 会被抛出
         import asyncio
         try:
-            asyncio.get_event_loop().run_until_complete(runner.run_next())
+            asyncio.run(runner.run_next())
         except KeyError:
             # ⚠️ Bug: KeyError 无友好提示，用户只能看到 cryptic error
             assert True, "⚠️ PipelineRunner 对未知工具抛 KeyError 而非友好错误"
@@ -129,7 +130,7 @@ class TestPipelineRunnerBugs:
         """SV-06: traceback.format_exc() 完整堆栈返回给用户"""
         from backend.app.services.pipeline_runner import PipelineRunner
         source = inspect.getsource(PipelineRunner.run_next)
-        assert "traceback.format_exc()" in source, \
+        assert "traceback.format_exc()" not in source, \
             "⚠️ Bug: 完整Python堆栈信息暴露给客户端，泄露服务器路径和代码结构"
 
     def test_pipeline_runner_resume_modifies_context(self):
@@ -235,7 +236,7 @@ class TestOrganizationIsolationBugs:
         from backend.app.services.mouse_service import MouseService
         source = inspect.getsource(MouseService.get_mouse)
         # 代码: select(Mouse).where(Mouse.id == mouse_id) — 无 org_id 过滤
-        assert "org_id" not in source, \
+        assert "org_id" in source, \
             "⚠️ 严重 Bug: get_mouse 无组织隔离 — 任意认证用户可修改任意小鼠"
 
     def test_experiment_service_no_org_check(self):
@@ -244,7 +245,7 @@ class TestOrganizationIsolationBugs:
         source = inspect.getsource(ExperimentService.list_by_project)
         # 代码: select(Experiment).where(Experiment.project_id == project_id)
         # 无 org_id 过滤！
-        assert "org_id" not in source, \
+        assert "org_id" in source, \
             "⚠️ 严重 Bug: list_by_project 无组织隔离 — 攻击者可遍历project_id获取任意组织的实验数据"
 
     def test_pipeline_config_paradigm_filter_leaks(self):

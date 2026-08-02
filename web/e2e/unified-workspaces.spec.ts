@@ -46,6 +46,61 @@ async function waitForServer() {
   throw new Error('BehaviorApp browser E2E server did not start')
 }
 
+async function api(pathname: string, init?: RequestInit) {
+  const response = await fetch(`http://127.0.0.1:18765/api/v1${pathname}`, {
+    headers: { 'content-type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  })
+  if (!response.ok) {
+    throw new Error(`${pathname}: ${response.status} ${await response.text()}`)
+  }
+  return response.json()
+}
+
+async function seedAssignedWorkflow(experimentName: string) {
+  const projects = await api('/projects')
+  const project = projects.find((item: any) => item.name === '五范式统一工作台验收')
+  if (!project) throw new Error('Unified E2E project was not found')
+  const records = await api(`/experiments/records?project_id=${project.id}`)
+  const record = records.find((item: any) => item.experiment_name === experimentName)
+  if (!record) throw new Error(`Unified E2E record was not found: ${experimentName}`)
+
+  // Seed through the current preprocessing contract: the compatibility
+  // workflow-import API does not create preprocess outputs or formal slot
+  // assignments, so it is intentionally insufficient for readiness checks.
+  const recordings = await api('/preprocessing/recordings/register', {
+    method: 'POST',
+    body: JSON.stringify({ project_id: project.id, paths: [videoPath] }),
+  })
+  const recipe = await api('/preprocessing/recipes', {
+    method: 'POST',
+    body: JSON.stringify({
+      project_id: project.id,
+      name: `unified-${record.experiment_id}-passthrough`,
+      materialize: false,
+      operations: [{ type: 'passthrough' }],
+    }),
+  })
+  const run = await api('/preprocessing/runs', {
+    method: 'POST',
+    body: JSON.stringify({ recording_id: recordings[0].id, recipe_id: recipe.id }),
+  })
+  const definitions = await api('/workflows/paradigms')
+  const definition = definitions.find((item: any) => item.code === record.paradigm)
+  const slotKey = definition?.input_contract?.slots?.[0]?.key
+  if (!slotKey) throw new Error(`No input slot found for ${record.paradigm}`)
+  await api('/preprocessing/assignments', {
+    method: 'POST',
+    body: JSON.stringify({
+      output_id: run.outputs[0].id,
+      experiment_id: record.experiment_id,
+      mouse_id: record.mouse_db_id,
+      role: 'focal',
+      slot_key: slotKey,
+    }),
+  })
+}
+
 test.beforeAll(async () => {
   runtimeDir = mkdtempSync(path.join(tmpdir(), 'behaviorapp-five-workflows-'))
   videoPath = path.join(runtimeDir, 'mouse-01_trial1_2026-07-25.avi')
@@ -127,14 +182,10 @@ test('OF, NOR, EPM and 3CT use the same complete researcher workflow', async ({ 
       .filter({ hasText: item.code })
       .click()
     const row = page.getByRole('row').filter({ hasText: item.name })
+    await seedAssignedWorkflow(item.name)
     await row.getByRole('button', { name: '追踪分析' }).click()
     await expect(page.getByText('实验数据处理 · 本机运行 · 数据不上传')).toBeVisible()
     await expect(page.getByText(item.code, { exact: true }).first()).toBeVisible()
-
-    await page.getByPlaceholder('输入视频文件或文件夹路径').fill(videoPath)
-    await page.getByRole('button', { name: '读取路径' }).click()
-    await expect(page.getByRole('cell', { name: path.basename(videoPath), exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '确认并进入标定' }).click()
 
     await expect(page.getByText(/装置标定/).first()).toBeVisible()
     const calibrationEditor = page.getByLabel('装置区域标定编辑器')

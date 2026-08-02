@@ -47,12 +47,16 @@ class MouseService:
         await self.db.flush()
         return mouse
 
-    async def get_mouse(self, mouse_id: int) -> Mouse | None:
-        result = await self.db.execute(select(Mouse).where(Mouse.id == mouse_id))
+    async def get_mouse(self, user: User, mouse_id: int) -> Mouse | None:
+        result = await self.db.execute(
+            select(Mouse).join(Project, Project.id == Mouse.project_id).where(
+                Mouse.id == mouse_id, Project.org_id == user.org_id
+            )
+        )
         return result.scalar_one_or_none()
 
-    async def update_mouse(self, mouse_id: int, **kwargs) -> Mouse | None:
-        mouse = await self.get_mouse(mouse_id)
+    async def update_mouse(self, user: User, mouse_id: int, **kwargs) -> Mouse | None:
+        mouse = await self.get_mouse(user, mouse_id)
         if not mouse:
             return None
         allowed = {
@@ -68,17 +72,22 @@ class MouseService:
         await self.db.flush()
         return mouse
 
-    async def batch_update(self, mouse_ids: list[int], updates: dict) -> int:
+    async def batch_update(self, user: User, mouse_ids: list[int], updates: dict) -> int:
         allowed = {"cage_id", "status", "strain_name", "genotype"}
         values = {key: value for key, value in updates.items() if key in allowed and value is not None}
         if not values:
             return 0
         result = await self.db.execute(
-            update(Mouse).where(Mouse.id.in_(mouse_ids)).values(**values)
+            update(Mouse).where(
+                Mouse.id.in_(mouse_ids),
+                Mouse.project_id.in_(select(Project.id).where(Project.org_id == user.org_id)),
+            ).values(**values)
         )
         return int(result.rowcount or 0)
 
-    async def add_life_event(self, mouse_id: int, event_date, event_type: str, detail: str = "") -> LifeEvent:
+    async def add_life_event(self, user: User, mouse_id: int, event_date, event_type: str, detail: str = "") -> LifeEvent:
+        if await self.get_mouse(user, mouse_id) is None:
+            raise LookupError("mouse_not_found")
         event = LifeEvent(mouse_id=mouse_id, event_date=event_date, event_type=event_type, detail=detail)
         self.db.add(event)
         await self.db.flush()
@@ -86,12 +95,17 @@ class MouseService:
 
     async def batch_add_life_event(
         self,
+        user: User,
         mouse_ids: list[int],
         event_date,
         event_type: str,
         detail: str = "",
     ) -> int:
-        mice = await self.db.execute(select(Mouse.id).where(Mouse.id.in_(mouse_ids)))
+        mice = await self.db.execute(
+            select(Mouse.id).join(Project, Project.id == Mouse.project_id).where(
+                Mouse.id.in_(mouse_ids), Project.org_id == user.org_id
+            )
+        )
         existing = list(mice.scalars().all())
         self.db.add_all([
             LifeEvent(
@@ -105,7 +119,9 @@ class MouseService:
         await self.db.flush()
         return len(existing)
 
-    async def delete_mouse(self, mouse_id: int) -> bool:
+    async def delete_mouse(self, user: User, mouse_id: int) -> bool:
+        if await self.get_mouse(user, mouse_id) is None:
+            return False
         linked = await self.db.execute(
             select(ExperimentMouse.id).where(ExperimentMouse.mouse_id == mouse_id).limit(1)
         )
