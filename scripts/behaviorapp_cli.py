@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""BehaviorApp v2.0.0 CLI 工具 — 命令行操作入口"""
+"""MouseTrack v1.0.0 CLI 工具 — 命令行操作入口"""
 import os
 import sys
 import json
@@ -12,20 +12,20 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from sdk import BehaviorAppClient
+from sdk import MouseTrackClient
 
 
 def get_client():
     """从环境变量获取客户端"""
     url = os.environ.get("BEHAVAPP_URL", "http://localhost:8000")
     token = os.environ.get("BEHAVAPP_TOKEN", "")
-    return BehaviorAppClient(url, token)
+    return MouseTrackClient(url, token)
 
 
 @click.group()
-@click.version_option(version="2.0.0")
+@click.version_option(version="1.0.0")
 def cli():
-    """BehaviorApp — 实验鼠行为学数据管理分析平台 CLI"""
+    """MouseTrack — 实验鼠行为学数据管理分析平台 CLI"""
     pass
 
 
@@ -36,7 +36,7 @@ def cli():
 @click.option("--password", prompt=True, hide_input=True, help="密码")
 def login(email, password):
     """登录获取 token"""
-    client = BehaviorAppClient(os.environ.get("BEHAVAPP_URL", "http://localhost:8000"))
+    client = MouseTrackClient(os.environ.get("BEHAVAPP_URL", "http://localhost:8000"))
     try:
         result = client.login(email, password)
         click.echo(f"✅ 登录成功: {result['display_name']} ({result['role']})")
@@ -53,7 +53,7 @@ def login(email, password):
 @click.option("--org", prompt="实验室名称", default="默认实验室")
 def register(email, password, name, org):
     """注册新账户"""
-    client = BehaviorAppClient(os.environ.get("BEHAVAPP_URL", "http://localhost:8000"))
+    client = MouseTrackClient(os.environ.get("BEHAVAPP_URL", "http://localhost:8000"))
     try:
         result = client.register(email, password, name, org)
         click.echo(f"✅ 注册成功: {result['display_name']}")

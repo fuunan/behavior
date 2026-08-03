@@ -2,7 +2,7 @@
 name = "bioplot"
 version = "0.3.1"
 description = "生物医学科研绘图平台 — 对标 GraphPad Prism"
-readme = "DEVELOPMENT_STATUS.md"
+readme = "PRODUCT_REQUIREMENTS_REPORT.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 authors = [

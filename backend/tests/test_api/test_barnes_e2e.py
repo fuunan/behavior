@@ -9,7 +9,7 @@ import numpy as np
 from backend.app.services.barnes_service import BarnesService
 from backend.app.services.workflow_service import WorkflowService
 from backend.app.storage.local import LocalFileStore
-from sdk import BehaviorAppClient
+from sdk import MouseTrackClient
 
 
 def _holes():
@@ -207,7 +207,7 @@ def test_barnes_full_local_rest_sdk_and_mcp_flow(client, monkeypatch, tmp_path):
     assert any(event["status"] == "flagged" for event in results["review_events"])
 
     # SDK 与 REST 使用同一状态。
-    sdk = BehaviorAppClient("http://test", http_client=client)
+    sdk = MouseTrackClient("http://test", http_client=client)
     assert sdk.barnes.workflow(experiment["id"])["videos"][0]["mouse_label"] == "1het-m-1"
     assert "BARNES" in sdk.agent.capabilities()["paradigms"]
 

@@ -1,6 +1,6 @@
 """17只小鼠五范式真实数据分析的可恢复执行脚本。
 
-本脚本只通过 BehaviorApp REST/MCP 业务接口写入正式数据。分析过程可以分阶段
+本脚本只通过 MouseTrack REST/MCP 业务接口写入正式数据。分析过程可以分阶段
 重复执行；每个阶段都先读取现有状态，避免因中断产生重复项目或重复实验记录。
 """
 from __future__ import annotations

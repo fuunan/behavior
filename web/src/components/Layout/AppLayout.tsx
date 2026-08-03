@@ -50,7 +50,7 @@ export default function AppLayout() {
       <Sider trigger={null} collapsible collapsed={collapsed} style={{ background: themeToken.colorBgContainer }}>
         <div style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, fontSize: collapsed ? 16 : 18, fontWeight: 700, color: themeToken.colorPrimary, overflow: 'hidden' }}>
           <img
-            src="/mousetrack-logo.png"
+            src="/behaviorapp-logo.png"
             alt="MouseTrack"
             style={{ width: 38, height: 38, objectFit: 'contain', flex: '0 0 auto' }}
           />

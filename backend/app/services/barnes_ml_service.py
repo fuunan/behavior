@@ -860,7 +860,7 @@ class BarnesMlService:
             "confirmed_annotation_ids": [item.id for item in confirmed],
             "calibration_template": template,
             "weights": {"kind": "deterministic-baseline", "seed": 0},
-            "license": "BehaviorApp builtin baseline",
+            "license": "MouseTrack builtin baseline",
         }
         model.manifest_json = manifest
         model.status = "trained"

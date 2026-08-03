@@ -28,7 +28,7 @@ export default function LoginPage() {
     <div className="login-container">
       <div className="login-card">
         <div className="login-title">
-          <h1>BehaviorApp</h1>
+          <h1>MouseTrack</h1>
           <p>动物行为学数据管理分析平台</p>
         </div>
         <Form layout="vertical" size="large" onFinish={onFinish}>

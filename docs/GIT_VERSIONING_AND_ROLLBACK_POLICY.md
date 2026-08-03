@@ -1,4 +1,4 @@
-# BehaviorApp Git 版本与回退规则
+# MouseTrack Git 版本与回退规则
 
 状态：当前执行规则
 适用范围：重构开发、阶段验收、发布与回退
@@ -21,7 +21,7 @@
 - `refactor-r4.1-accepted-2026-08-01`
 - `refactor-r4.2-accepted-2026-08-01`
 
-当前及后续目标以 `REFACTORING_PLAN.md` 为准。
+重构阶段已完成；当前部署、发布与回退以 `DEPLOYMENT_PLAN.md` 及本文件为准。
 
 ## 3. 分支和提交
 
@@ -51,7 +51,7 @@ chore:    工具或构建
 ## 4. 一个阶段的固定流程
 
 ```text
-确认 REFACTORING_PLAN 中的当前阶段
+确认当前发布版本、部署计划和数据库 revision
   → 在阶段分支开发并运行定向测试
   → 完成目标后运行一次阶段候选全量门禁
   → 提交简短结果和人工测试清单
@@ -68,7 +68,7 @@ chore:    工具或构建
 用户明确确认阶段通过后，才创建 annotated accepted 标签：
 
 ```powershell
-git tag -a refactor-<stage>-accepted-YYYY-MM-DD -m "BehaviorApp <stage> user accepted"
+git tag -a refactor-<stage>-accepted-YYYY-MM-DD -m "MouseTrack <stage> user accepted"
 ```
 
 accepted 标签必须指向：

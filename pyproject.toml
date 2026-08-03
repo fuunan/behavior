@@ -3,8 +3,8 @@ requires = ["setuptools>=75.8.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "behaviorapp"
-version = "2.0.0"
+name = "mousetrack"
+version = "1.0.0"
 description = "面向独立研究人员的实验动物行为学分析工作站"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -52,10 +52,10 @@ gpu = [
 ]
 
 [project.scripts]
-behaviorapp = "desktop.app:main"
-behaviorapp-cli = "scripts.behaviorapp_cli:cli"
-behaviorapp-import-v1 = "scripts.migrations.import_v1:import_v1"
-behaviorapp-database = "scripts.database_migration:main"
+mousetrack = "desktop.app:main"
+mousetrack-cli = "scripts.behaviorapp_cli:cli"
+mousetrack-import-v1 = "scripts.migrations.import_v1:import_v1"
+mousetrack-database = "scripts.database_migration:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

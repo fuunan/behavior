@@ -1,4 +1,4 @@
-# BehaviorApp 机器学习训练与推理平台总体架构设计书
+# MouseTrack 机器学习训练与推理平台总体架构设计书
 
 > 文档版本：0.1  
 > 状态：开发基线草案  
@@ -6,7 +6,7 @@
 
 ## 1. 架构目标
 
-本设计在保持 BehaviorApp 单机可用和现有科研工作流的前提下，引入可独立升级的
+本设计在保持 MouseTrack 单机可用和现有科研工作流的前提下，引入可独立升级的
 机器学习训练与推理能力。架构必须同时适配：
 
 - Windows单机SQLite部署；
@@ -332,7 +332,7 @@ draft
 ### 9.1 Windows默认版
 
 ```text
-BehaviorApp.exe
+MouseTrack.exe
 ├─ PySide6 WebView
 ├─ FastAPI local process
 ├─ SQLite
@@ -345,7 +345,7 @@ BehaviorApp.exe
 ### 9.2 Windows GPU版
 
 ```text
-BehaviorApp Core
+MouseTrack Core
 ML Runtime Pack/
 ├─ calibration-runtime/
 ├─ sleap-runtime/

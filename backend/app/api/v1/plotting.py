@@ -184,7 +184,7 @@ async def export_curated_results(
             media_type="text/csv; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
-                "X-BehaviorApp-Dataset-Id": str(dataset.id),
+                "X-MouseTrack-Dataset-Id": str(dataset.id),
             },
         )
     except ValueError as error:
@@ -214,7 +214,7 @@ async def export_results(
             media_type="text/csv; charset=utf-8",
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
-                "X-BehaviorApp-Dataset-Id": str(dataset.id),
+                "X-MouseTrack-Dataset-Id": str(dataset.id),
             },
         )
     except ValueError as error:

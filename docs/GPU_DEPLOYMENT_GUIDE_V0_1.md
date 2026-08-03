@@ -1,4 +1,4 @@
-# BehaviorApp GPU 部署策略 v0.1
+# MouseTrack GPU 部署策略 v0.1
 
 ## 结论
 

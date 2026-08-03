@@ -1,4 +1,4 @@
-# BehaviorApp 本机数据目录
+# MouseTrack 本机数据目录
 
 此目录只保存运行数据，不保存程序源码。
 

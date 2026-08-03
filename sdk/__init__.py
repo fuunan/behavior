@@ -1,5 +1,7 @@
-"""BehaviorApp Python SDK v2.0.0"""
-from sdk.client import BehaviorAppClient
+"""MouseTrack Python SDK v1.0.0。"""
+from sdk.client import MouseTrackClient
 
-__version__ = "2.0.0"
-__all__ = ["BehaviorAppClient"]
+BehaviorAppClient = MouseTrackClient
+
+__version__ = "1.0.0"
+__all__ = ["MouseTrackClient", "BehaviorAppClient"]

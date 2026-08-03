@@ -1,6 +1,6 @@
-# BehaviorApp Raw 素材区
+# MouseTrack Raw 素材区
 
-此目录随整个 BehaviorApp 项目一起移动，用于保存不可变的原始录像。
+此目录随整个 MouseTrack 项目一起移动，用于保存不可变的原始录像。
 
 ```text
 raw/
@@ -16,4 +16,4 @@ raw/
 `RawRecording → PreprocessOutput → AssetAssignment/ObservationUnit → 小鼠实验记录`
 
 不要在资源管理器中重命名、覆盖或删除 `originals/` 下的视频。显示名称、标签、
-采集说明和自动分配规则应在 BehaviorApp 的 Raw 素材库界面中维护。
+采集说明和自动分配规则应在 MouseTrack 的 Raw 素材库界面中维护。

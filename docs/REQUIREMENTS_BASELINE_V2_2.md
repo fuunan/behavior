@@ -1,4 +1,4 @@
-# BehaviorApp v2.2 需求基线（冻结）
+# MouseTrack v2.2 需求基线（冻结）
 
 > 本文件保留首轮冻结内容和 Barnes 详细规则。全软件统一架构、五范式
 > 适配矩阵与最终交付标准以 `PRODUCT_REQUIREMENTS_BASELINE_V2_2.md` 为主。

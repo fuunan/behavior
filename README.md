@@ -1,6 +1,6 @@
-# BehaviorApp
+# MouseTrack
 
-BehaviorApp 是面向独立研究人员的单机行为学工作站，覆盖：
+MouseTrack 是面向独立研究人员的单机行为学工作站，覆盖：
 
 `合录视频 → 独立预处理 → 小鼠分配 → 标定与追踪 → 行为分析 → 结果复核 → 科研绘图 → 导出`
 
@@ -25,7 +25,7 @@ Windows 也可以运行根目录的 `run.bat`。
 - 只读原始录像素材库：`raw/originals/`
 
 通过视频预处理界面上传录像时，文件会复制进 `raw/originals/年/月/导入批次/`。
-数据库保存项目相对存储键，因此移动整个 BehaviorApp 文件夹后仍能找到原片。
+数据库保存项目相对存储键，因此移动整个 MouseTrack 文件夹后仍能找到原片。
 
 ### API 与 Web 开发
 
@@ -56,9 +56,9 @@ npm run test:e2e
 ### Python SDK 与 CLI
 
 ```python
-from sdk import BehaviorAppClient
+from sdk import MouseTrackClient
 
-client = BehaviorAppClient("http://127.0.0.1:8000")
+client = MouseTrackClient("http://127.0.0.1:8000")
 projects = client.projects.list_all()
 ```
 
@@ -88,7 +88,7 @@ docker compose -f deploy/server/docker-compose.yml up -d
 | `bioplot/` | 科研绘图内核 |
 | `sdk/` | Python SDK |
 | `tests/` | 单元、集成测试及本地视频夹具 |
-| `docs/` | 当前需求、架构、重构计划和专题设计 |
+| `docs/` | 当前需求、架构、部署计划和专题设计 |
 | `scripts/` | CLI、诊断与迁移工具 |
 | `deploy/` | 与正式源码隔离的部署配置 |
 | `data/` | 本地运行数据，不进入 Git |
@@ -97,5 +97,5 @@ docker compose -f deploy/server/docker-compose.yml up -d
 
 完整边界规则见 [docs/PROJECT_STRUCTURE.md](docs/PROJECT_STRUCTURE.md)。
 
-继续当前重构时，请先阅读
-[docs/REFACTORING_PLAN.md](docs/REFACTORING_PLAN.md)。
+部署与发布请先阅读
+[docs/DEPLOYMENT_PLAN.md](docs/DEPLOYMENT_PLAN.md)。

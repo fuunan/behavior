@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import uuid
 
-from sdk import BehaviorAppClient
+from sdk import MouseTrackClient
 
 
 def _project_and_experiment(client, auth_headers):
@@ -34,7 +34,7 @@ def test_rest_sdk_and_mcp_discover_the_same_five_paradigms(client, auth_headers)
     rest_codes = [item["code"] for item in rest.json()]
     assert rest_codes == ["OF", "NOR", "EPM", "3CT", "BARNES"]
 
-    sdk = BehaviorAppClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
+    sdk = MouseTrackClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
     assert [item["code"] for item in sdk.workflows.paradigms()] == rest_codes
     assert sdk.workflows.get(experiment["id"])["paradigm"] == "OF"
     of_definition = next(item for item in rest.json() if item["code"] == "OF")

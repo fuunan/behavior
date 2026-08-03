@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""BehaviorApp v2.1.0 — 全链路实测: 种子数据 + PipelineRun"""
+"""MouseTrack v2.1.0 — 全链路实测: 种子数据 + PipelineRun"""
 import os, sys, uuid, time, httpx
 from pathlib import Path
 
@@ -19,7 +19,7 @@ PARADIGMS = [
 
 def main():
     print("=" * 50)
-    print("BehaviorApp v2.1.0 — Pipeline 全链路测试")
+    print("MouseTrack v2.1.0 — Pipeline 全链路测试")
     print("=" * 50)
 
     email = f"v21_{uuid.uuid4().hex[:8]}@test.com"

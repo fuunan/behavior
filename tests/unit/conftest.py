@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""BehaviorApp Bug 探查测试套件 — conftest 配置"""
+"""MouseTrack Bug 探查测试套件 — conftest 配置"""
 import os
 import sys
 import asyncio
@@ -17,6 +17,9 @@ TEST_RUNTIME.mkdir(parents=True, exist_ok=True)
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_RUNTIME / 'test_bug_probe.db'}"
 os.environ["SECRET_KEY"] = "test-secret-key-for-bug-probe"
 os.environ["DEBUG"] = "false"
+os.environ["COMPUTE_BACKEND"] = "cpu_opencv"
+os.environ["GPU_WORKER_ENABLED"] = "false"
+os.environ["ML_RUNTIME"] = "disabled"
 
 
 @pytest.fixture(scope="function")

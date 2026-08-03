@@ -5,7 +5,7 @@ import uuid
 import cv2
 import numpy as np
 from backend.app.pipeline.file_utils import imread_cn
-from sdk import BehaviorAppClient
+from sdk import MouseTrackClient
 
 
 def _synthetic_quadrant_video(path: Path) -> None:
@@ -206,7 +206,7 @@ def test_multimouse_recording_preprocess_then_assign(
     ).json()
     assert len(project_mice) == 4
 
-    sdk = BehaviorAppClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
+    sdk = MouseTrackClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
     assert len(sdk.preprocessing.list_outputs(project["id"])) == 4
     tools = client.post(
         "/api/v1/agent/mcp",
@@ -312,7 +312,7 @@ def test_multimouse_recording_preprocess_then_assign(
     )
     assert review_frame.status_code == 200, review_frame.text
     assert review_frame.headers["content-type"].startswith("image/jpeg")
-    assert review_frame.headers["x-behaviorapp-analysis-id"] == first_analysis["id"]
+    assert review_frame.headers["x-mousetrack-analysis-id"] == first_analysis["id"]
     assert review_frame.content.startswith(b"\xff\xd8")
 
     # External tracking can outlast a short preview video. Dynamic review must
@@ -334,7 +334,7 @@ def test_multimouse_recording_preprocess_then_assign(
     )
     assert heatmap.status_code == 200, heatmap.text
     assert heatmap.headers["content-type"].startswith("image/png")
-    assert heatmap.headers["x-behaviorapp-analysis-id"] == heatmap_analysis["id"]
+    assert heatmap.headers["x-mousetrack-analysis-id"] == heatmap_analysis["id"]
     assert heatmap.content.startswith(b"\x89PNG")
     workflow_results = client.get(
         f"/api/v1/workflows/experiments/{experiment['id']}/results",
@@ -692,7 +692,7 @@ def test_three_chamber_batch_creates_twelve_manual_units_and_gates_analysis(
     assert [item["slot_key"] for item in after_delete["missing_slots"]] == [
         "phase2"
     ]
-    sdk = BehaviorAppClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
+    sdk = MouseTrackClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
     assert sdk.workflows.readiness(
         experiment["id"], mouse["id"]
     )["missing_slots"][0]["slot_key"] == "phase2"

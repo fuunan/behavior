@@ -1,12 +1,12 @@
-# BehaviorApp Python SDK v2.0.0
+# MouseTrack Python SDK v1.0.0
 
 ## 快速开始
 
 ```python
-from sdk import BehaviorAppClient
+from sdk import MouseTrackClient
 
 # 连接服务
-client = BehaviorAppClient("http://localhost:8000")
+client = MouseTrackClient("http://localhost:8000")
 
 # 注册新组织
 client.register("admin@lab.org", "password123", "管理员")

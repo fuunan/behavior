@@ -1,11 +1,11 @@
-"""BehaviorAppClient — Python SDK 入口"""
+"""MouseTrackClient — Python SDK 入口。"""
 import httpx
 from pathlib import Path
 from typing import Any
 
 
-class BehaviorAppClient:
-    """BehaviorApp REST API 客户端 — 供 Agent 和脚本直接调用"""
+class MouseTrackClient:
+    """MouseTrack REST API 客户端 — 供 Agent 和脚本直接调用。"""
 
     def __init__(
         self,
@@ -1137,3 +1137,8 @@ class _AgentAPI:
         )
         r.raise_for_status()
         return r.json()
+
+
+# Backward-compatible import for existing automation written before the
+# MouseTrack product rename.
+BehaviorAppClient = MouseTrackClient

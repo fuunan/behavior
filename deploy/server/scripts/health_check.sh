@@ -1,10 +1,10 @@
 #!/bin/bash
-# BehaviorApp 健康检查脚本
+# MouseTrack 健康检查脚本
 set -e
 
 API_URL="${BEHAVAPP_API_URL:-http://localhost:8000}"
 
-echo "=== BehaviorApp 健康检查 ==="
+echo "=== MouseTrack 健康检查 ==="
 echo "API URL: $API_URL"
 echo ""
 

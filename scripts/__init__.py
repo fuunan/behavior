@@ -1,2 +1,1 @@
-"""BehaviorApp maintenance and developer scripts."""
-
+"""MouseTrack maintenance and developer scripts."""

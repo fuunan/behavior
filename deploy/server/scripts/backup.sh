@@ -1,12 +1,12 @@
 #!/bin/bash
-# BehaviorApp 数据备份脚本
+# MouseTrack 数据备份脚本
 set -e
 
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_NAME="behavapp_backup_$TIMESTAMP"
 
-echo "=== BehaviorApp 数据备份 ==="
+echo "=== MouseTrack 数据备份 ==="
 echo "备份目录: $BACKUP_DIR/$BACKUP_NAME"
 mkdir -p "$BACKUP_DIR/$BACKUP_NAME"
 

@@ -6,12 +6,12 @@
 
 ## 1. 目标
 
-让用户仍然只启动一个BehaviorApp，同时可靠发现、启动、监控和关闭独立ML Worker。
+让用户仍然只启动一个MouseTrack，同时可靠发现、启动、监控和关闭独立ML Worker。
 没有ML Runtime Pack时现有功能必须继续可用。
 
 ## 2. 发行组件
 
-### BehaviorApp Core
+### MouseTrack Core
 
 - PySide6桌面壳；
 - React静态前端；
@@ -87,7 +87,7 @@
 
 ## 6. 独立端到端测试
 
-- 无Runtime启动BehaviorApp并完成经典Barnes页面访问；
+- 无Runtime启动MouseTrack并完成经典Barnes页面访问；
 - 安装虚拟Runtime，桌面壳自动启动Worker并完成任务；
 - 强制结束Worker，App保持运行并显示故障；
 - 重启Worker后任务恢复或明确失败；

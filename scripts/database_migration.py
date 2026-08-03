@@ -1,4 +1,4 @@
-"""Explicit BehaviorApp database migration and recovery command."""
+"""Explicit MouseTrack database migration and recovery command."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from backend.app.database_migrations import (
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Audit, migrate, back up, or restore a BehaviorApp database."
+        description="Audit, migrate, back up, or restore a MouseTrack database."
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
 

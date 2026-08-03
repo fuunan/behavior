@@ -1,11 +1,12 @@
-# BehaviorApp 文档导航
+# MouseTrack 文档导航
 
 文档只保留当前有效的需求、开发规则、执行计划和仍有后续用途的专题设计。源码与测试是
 实现事实源；阶段历史通过 Git 提交和 accepted 标签追溯，不再维护累积式交接文档。
 
 ## 默认入口
 
-- `REFACTORING_PLAN.md`：当前唯一重构计划、代码基线、后续阶段和下一开发任务；
+- `DEPLOYMENT_PLAN.md`：当前 Windows EXE 安装包、升级、备份恢复和上线验收计划；
+- `CURRENT_STATUS.md`：首个正式发布版本的实现、测试、构建与已知问题快照；
 - `PRODUCT_REQUIREMENTS_BASELINE_V2_3.md`：当前产品补充基线；
 - `MODULE_DEVELOPMENT_CONTRACT.md`：范式、预处理、分析和绘图的强制业务契约；
 - `PROJECT_STRUCTURE.md`：源码、运行数据和部署目录边界；
@@ -27,7 +28,7 @@
 
 ## 历史追溯
 
-已完成重构阶段不再保留独立计划、handoff 和验收文档。需要追溯时使用：
+已完成重构阶段不再保留独立计划、handoff 和验收文档。需要追溯时使用 Git 提交和 accepted 标签：
 
 - `refactor-r2a-accepted-2026-07-30`
 - `refactor-r3-accepted-2026-07-30`

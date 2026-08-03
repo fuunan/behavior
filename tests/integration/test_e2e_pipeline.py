@@ -55,8 +55,8 @@ def _short_of_video() -> str:
 
 
 def _get_client():
-    from sdk import BehaviorAppClient
-    return BehaviorAppClient(os.environ.get("BEHAVAPP_URL", "http://127.0.0.1:8000"))
+    from sdk import MouseTrackClient
+    return MouseTrackClient(os.environ.get("BEHAVAPP_URL", "http://127.0.0.1:8000"))
 
 
 class TestSDKMetadataPipeline:

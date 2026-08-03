@@ -6,7 +6,7 @@
 
 ## 1. 目标
 
-建立与BehaviorApp主环境隔离的SLEAP训练和推理闭环，并统一转换为PoseArtifact。
+建立与MouseTrack主环境隔离的SLEAP训练和推理闭环，并统一转换为PoseArtifact。
 完成单鼠Barnes后扩展到多鼠身份和社会行为。
 
 ## 2. 首版骨架候选

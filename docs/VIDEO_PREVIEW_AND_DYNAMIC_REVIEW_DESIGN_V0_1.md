@@ -1,4 +1,4 @@
-# BehaviorApp 视频时间轴预处理与动态轨迹复核设计（讨论稿 v0.1）
+# MouseTrack 视频时间轴预处理与动态轨迹复核设计（讨论稿 v0.1）
 
 状态：推荐纳入正式架构，待开发  
 关联：`GPU_ACCELERATION_AND_BATCH_ANALYSIS_DESIGN_V0_1.md`

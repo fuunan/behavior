@@ -1,9 +1,9 @@
-# BehaviorApp 项目结构
+# MouseTrack 项目结构
 
-BehaviorApp 采用“应用 + 内部包 + 运行数据 + 历史归档”的单仓库结构。
+MouseTrack 采用“应用 + 内部包 + 运行数据 + 历史归档”的单仓库结构。
 
 ```text
-BehaviorApp/
+MouseTrack/
 ├─ backend/                 FastAPI、领域服务、分析算法和数据库模型
 ├─ web/                     React 正式前端及 Playwright 浏览器测试
 ├─ desktop/                 单机桌面壳和本机能力
@@ -16,7 +16,7 @@ BehaviorApp/
 ├─ docs/
 │  ├─ PRODUCT_REQUIREMENTS_BASELINE_V2_3.md  当前产品补充基线
 │  ├─ MODULE_DEVELOPMENT_CONTRACT.md         行为学模块强制契约
-│  ├─ REFACTORING_PLAN.md                    当前唯一重构计划
+│  ├─ DEPLOYMENT_PLAN.md                     部署、发布与回退计划
 │  └─ ml-platform/                           机器学习平台正式设计
 ├─ scripts/
 │  ├─ diagnostics/          开发诊断脚本

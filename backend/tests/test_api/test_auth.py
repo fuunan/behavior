@@ -45,6 +45,6 @@ def test_health(client):
     resp = client.get("/health")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
-    assert resp.json()["version"] == "2.0.0"
+    assert resp.json()["version"] == "1.0.0"
     assert "folder_upload_v1" in resp.json()["capabilities"]
     assert "analysis_provenance_v1" in resp.json()["capabilities"]

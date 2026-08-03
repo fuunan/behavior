@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import uuid
 
-from sdk import BehaviorAppClient
+from sdk import MouseTrackClient
 
 
 def _create_completed_of_experiment(client, headers):
@@ -205,7 +205,7 @@ def test_plotting_dataset_can_be_freely_composed_from_mouse_records(
         row["experiment_record_id"] for row in dataset["rows"]
     } == {item["id"] for item in selected}
 
-    sdk = BehaviorAppClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
+    sdk = MouseTrackClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
     assert {
         item["id"] for item in sdk.experiments.list_records(project["id"])
     } == {item["id"] for item in records.json()}
@@ -247,7 +247,7 @@ def test_plotting_dataset_can_be_freely_composed_from_mouse_records(
 
 def test_plotting_sdk_and_agent_share_the_same_service(client, auth_headers):
     _, experiment = _create_completed_of_experiment(client, auth_headers)
-    sdk = BehaviorAppClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
+    sdk = MouseTrackClient(http_client=client, token=auth_headers["Authorization"].split(" ", 1)[1])
     dataset = sdk.plotting.create_dataset(
         [experiment["id"]], "SDK 绘图数据"
     )

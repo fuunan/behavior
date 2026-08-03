@@ -1019,8 +1019,8 @@ async def trajectory_review_frame(
             media_type="image/jpeg",
             headers={
                 "Cache-Control": "private, max-age=30",
-                "X-BehaviorApp-Analysis-ID": str(analysis_id),
-                "X-BehaviorApp-Phase": str(phase),
+                "X-MouseTrack-Analysis-ID": str(analysis_id),
+                "X-MouseTrack-Phase": str(phase),
             },
         )
     except ValueError as error:
@@ -1169,8 +1169,8 @@ async def trajectory_preview(
             media_type="image/jpeg",
             headers={
                 "Cache-Control": "no-store",
-                "X-BehaviorApp-Analysis-ID": str(analysis_id),
-                "X-BehaviorApp-Artifact-Type": "route_png",
+                "X-MouseTrack-Analysis-ID": str(analysis_id),
+                "X-MouseTrack-Artifact-Type": "route_png",
             },
         )
     except (OSError, ValueError) as error:
@@ -1305,8 +1305,8 @@ async def analysis_heatmap(
             media_type="image/png",
             headers={
                 "Cache-Control": "private, max-age=300",
-                "X-BehaviorApp-Analysis-ID": str(analysis_id),
-                "X-BehaviorApp-Artifact-Type": "heatmap_png",
+                "X-MouseTrack-Analysis-ID": str(analysis_id),
+                "X-MouseTrack-Artifact-Type": "heatmap_png",
             },
         )
     except (OSError, ValueError) as error:

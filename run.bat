@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ==================================
-echo   BehaviorApp Standalone
+echo   MouseTrack Standalone
 echo ==================================
 echo.
 
@@ -21,7 +21,7 @@ set APP_EXIT_CODE=%ERRORLEVEL%
 if "%APP_EXIT_CODE%"=="0" goto finished
 
 echo.
-echo BehaviorApp failed to start. Review the error above.
+echo MouseTrack failed to start. Review the error above.
 pause
 exit /b %APP_EXIT_CODE%
 

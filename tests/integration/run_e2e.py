@@ -13,13 +13,13 @@ TEST_RUNTIME.mkdir(parents=True, exist_ok=True)
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{TEST_RUNTIME / 'test_e2e.db'}"
 
 def main():
-    from sdk import BehaviorAppClient
+    from sdk import MouseTrackClient
     import uuid
 
-    client = BehaviorAppClient("http://localhost:8000")
+    client = MouseTrackClient("http://localhost:8000")
     
     print("=" * 50)
-    print("BehaviorApp v2.0.1 E2E Test")
+    print("MouseTrack v2.0.1 E2E Test")
     print("=" * 50)
 
     # 1. Register

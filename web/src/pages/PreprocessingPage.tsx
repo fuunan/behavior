@@ -221,7 +221,7 @@ export default function PreprocessingPage() {
     } catch (error: any) {
       message.error(
         error?.response?.status === 405
-          ? '当前本机服务版本过旧，请从系统托盘退出 BehaviorApp 后重新运行 run.bat'
+          ? '当前本机服务版本过旧，请从系统托盘退出 MouseTrack 后重新运行 run.bat'
           : error?.response?.data?.detail || '文件夹视频导入失败',
       )
     } finally {

@@ -1,0 +1,79 @@
+{
+  "source": "icon-design-sheet.png",
+  "logo_source": "behaviorapp-logo-source.png",
+  "ink": "#1E2A3A",
+  "categories": {
+    "design-language": [
+      "mouse-element",
+      "trajectory-curve",
+      "location-tracking",
+      "data-analysis"
+    ],
+    "navigation": [
+      "navigation-01",
+      "navigation-02",
+      "navigation-03",
+      "navigation-04",
+      "navigation-05",
+      "navigation-06",
+      "navigation-07",
+      "navigation-08",
+      "navigation-09"
+    ],
+    "tools": [
+      "tools-01",
+      "tools-02",
+      "tools-03",
+      "tools-04",
+      "tools-05",
+      "tools-06",
+      "tools-07",
+      "tools-08",
+      "tools-09"
+    ],
+    "trajectory": [
+      "trajectory-01",
+      "trajectory-02",
+      "trajectory-03",
+      "trajectory-04",
+      "trajectory-05",
+      "trajectory-06",
+      "trajectory-07",
+      "trajectory-08",
+      "trajectory-09"
+    ],
+    "behavior": [
+      "behavior-01",
+      "behavior-02",
+      "behavior-03",
+      "behavior-04",
+      "behavior-05",
+      "behavior-06",
+      "behavior-07",
+      "behavior-08",
+      "behavior-09"
+    ],
+    "data": [
+      "data-01",
+      "data-02",
+      "data-03",
+      "data-04",
+      "data-05",
+      "data-06",
+      "data-07",
+      "data-08",
+      "data-09"
+    ],
+    "status": [
+      "status-01",
+      "status-02",
+      "status-03",
+      "status-04",
+      "status-05",
+      "status-06",
+      "status-07",
+      "status-08",
+      "status-09"
+    ]
+  }
+}

@@ -31,7 +31,7 @@ async function waitForServer() {
     }
     await new Promise(resolve => setTimeout(resolve, 200))
   }
-  throw new Error('BehaviorApp browser E2E server did not start')
+  throw new Error('MouseTrack browser E2E server did not start')
 }
 
 async function api(pathname: string, init?: RequestInit) {
@@ -128,6 +128,9 @@ test.beforeAll(async () => {
         RAW_LIBRARY_ROOT: path.join(runtimeDir, 'raw'),
         STANDALONE_MODE: 'true',
         DEBUG: 'false',
+        COMPUTE_BACKEND: 'cpu_opencv',
+        GPU_WORKER_ENABLED: 'false',
+        ML_RUNTIME: 'disabled',
       },
       stdio: 'ignore',
     },

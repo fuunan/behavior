@@ -11,8 +11,16 @@ build/
 
 # Virtual environments
 .venv/
+.release-venv/
 venv/
 env/
+
+# Local release scratch directories
+build-*/
+dist-*/
+tmp/
+icon-preview-*.png
+build-pyinstaller-*.log
 
 # JavaScript
 web/node_modules/

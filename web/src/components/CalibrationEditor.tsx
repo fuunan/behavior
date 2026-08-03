@@ -218,7 +218,7 @@ export default function CalibrationEditor({
           const payload = await response.json().catch(() => ({}))
           const detail = payload?.detail
           if (response.status === 404 && detail === 'Not Found') {
-            throw new Error('当前后台服务版本过旧，请退出并重新启动 BehaviorApp。')
+            throw new Error('当前后台服务版本过旧，请退出并重新启动 MouseTrack。')
           }
           throw new Error(
             typeof detail === 'string' ? detail : '没有找到可用于标定的视频帧',

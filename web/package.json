@@ -1,7 +1,7 @@
 {
-  "name": "behaviorapp-web",
+  "name": "mousetrack-web",
   "private": true,
-  "version": "2.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,7 +16,7 @@
     "dayjs": "^1.11.12",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.26.0",
+    "react-router-dom": "^6.30.4",
     "zustand": "^4.5.0"
   },
   "devDependencies": {

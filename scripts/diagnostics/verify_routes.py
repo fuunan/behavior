@@ -1,4 +1,4 @@
-"""列出 BehaviorApp 当前注册的 API 路由。"""
+"""列出 MouseTrack 当前注册的 API 路由。"""
 from pathlib import Path
 import sys
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import time
 
-from sdk import BehaviorAppClient
+from sdk import MouseTrackClient
 
 
 def _holes():
@@ -89,7 +89,7 @@ def test_barnes_ml_calibration_worker_and_artifact_flow(client, tmp_path):
     capabilities = client.get("/api/v1/ml/capabilities")
     assert capabilities.status_code == 200
     assert "barnes.calibration.train" in capabilities.json()["task_types"]
-    sdk = BehaviorAppClient("http://test", http_client=client)
+    sdk = MouseTrackClient("http://test", http_client=client)
     assert sdk.ml.capabilities()["formal_result_policy"] == "human_confirmation_required"
     mcp_tools = sdk.agent.mcp("tools/list")["result"]["tools"]
     assert any(tool["name"] == "behaviorapp.train_barnes_calibration" for tool in mcp_tools)

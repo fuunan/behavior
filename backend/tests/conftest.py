@@ -17,6 +17,9 @@ os.environ["RAW_LIBRARY_ROOT"] = str(TEST_RUNTIME_ROOT / "raw")
 os.environ["FILE_STORAGE_ROOT"] = str(TEST_RUNTIME_ROOT / "files")
 os.environ["LOCAL_PROJECT_ROOT"] = str(TEST_RUNTIME_ROOT / "projects")
 os.environ["DEBUG"] = "false"
+os.environ["COMPUTE_BACKEND"] = "cpu_opencv"
+os.environ["GPU_WORKER_ENABLED"] = "false"
+os.environ["ML_RUNTIME"] = "disabled"
 
 
 @pytest.fixture(scope="session", autouse=True)

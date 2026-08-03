@@ -1,4 +1,4 @@
-"""验证 BehaviorApp GPU 运行时和核心差分结果。"""
+"""验证 MouseTrack GPU 运行时和核心差分结果。"""
 import cv2
 import numpy as np
 

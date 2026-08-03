@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""BehaviorApp 单机桌面壳：自动启动本机 API 并加载 React 界面。"""
+"""MouseTrack 单机桌面壳：自动启动本机 API 并加载 React 界面。"""
 from __future__ import annotations
 
 import json
@@ -11,11 +11,13 @@ from urllib.error import URLError
 from urllib.request import urlopen
 
 from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer, QUrl
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QDesktopServices, QIcon
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QMainWindow, QMenu, QSystemTrayIcon,
 )
+
+from backend.app.config import resource_root, user_data_root
 
 
 class DesktopApp(QMainWindow):
@@ -34,14 +36,18 @@ class DesktopApp(QMainWindow):
     def __init__(self, api_url: str = "http://127.0.0.1:8000"):
         super().__init__()
         self.api_url = api_url.rstrip("/")
-        self.project_root = Path(__file__).resolve().parents[1]
+        self.resource_root = resource_root()
+        self.user_data_root = user_data_root()
+        self.project_root = self.resource_root
         self.api_process: QProcess | None = None
         self.health_attempts = 0
         self.health_timer: QTimer | None = None
-        self.api_log_path = self.project_root / "data" / "logs" / "desktop-api.log"
+        self.api_log_path = self.user_data_root / "logs" / "desktop-api.log"
         self.startup_error: str | None = None
 
-        self.setWindowTitle("BehaviorApp")
+        self.setWindowTitle("MouseTrack")
+        self.app_icon = QIcon(str(self.resource_root / "web" / "dist" / "behaviorapp-desktop-icon.png"))
+        self.setWindowIcon(self.app_icon)
         self.resize(1400, 900)
         self.setMinimumSize(1100, 720)
 
@@ -52,17 +58,21 @@ class DesktopApp(QMainWindow):
         self.webview.setHtml(
             "<html><body style='font-family:Segoe UI;display:grid;place-items:center;"
             "height:100vh;color:#4d626b;background:#f3f6f6'>"
-            "<div><h2>BehaviorApp 正在启动</h2><p>正在准备本机分析服务…</p></div>"
+            "<div><h2>MouseTrack 正在启动</h2><p>正在准备本机分析服务…</p></div>"
             "</body></html>"
         )
         self.setCentralWidget(self.webview)
         self._setup_tray()
 
-        if self._api_is_ready() and self._api_is_compatible():
+        if (
+            self._api_is_ready()
+            and self._api_is_compatible()
+            and self._api_serves_frontend()
+        ):
             self._load_app()
         else:
             if self._api_is_ready():
-                # 8000 端口可能残留着旧版 BehaviorApp。不要结束未知进程，
+                # 8000 端口可能残留着旧版 MouseTrack。不要结束未知进程，
                 # 改用新的回环端口启动与当前界面匹配的 API。
                 self.api_url = (
                     f"http://127.0.0.1:{self._available_loopback_port()}"
@@ -90,6 +100,13 @@ class DesktopApp(QMainWindow):
             capabilities = set(payload.get("capabilities") or [])
             return self.required_api_capabilities.issubset(capabilities)
         except (URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+            return False
+
+    def _api_serves_frontend(self) -> bool:
+        try:
+            with urlopen(f"{self.api_url}/index.html", timeout=0.5) as response:
+                return response.status == 200
+        except (URLError, TimeoutError, OSError):
             return False
 
     @staticmethod
@@ -126,15 +143,22 @@ class DesktopApp(QMainWindow):
         environment.insert("STANDALONE_MODE", "true")
         environment.insert("SERVICE_ROLE", "desktop-api")
         environment.insert("ML_RUNTIME", "disabled")
+        environment.insert("BEHAVIORAPP_RESOURCE_ROOT", str(self.resource_root))
+        environment.insert("BEHAVIORAPP_DATA_ROOT", str(self.user_data_root))
+        environment.insert("DATABASE_URL", f"sqlite+aiosqlite:///{(self.user_data_root / 'data' / 'behaviorapp.db').as_posix()}")
+        environment.insert("FILE_STORAGE_ROOT", str(self.user_data_root / "data" / "files"))
+        environment.insert("RAW_LIBRARY_ROOT", str(self.user_data_root / "raw"))
+        environment.insert("LOCAL_PROJECT_ROOT", str(self.user_data_root / "data" / "projects"))
         self.api_process.setProcessEnvironment(environment)
-        self.api_process.start(
-            sys.executable,
-            [
+        port = self.api_url.rsplit(":", 1)[-1]
+        if getattr(sys, "frozen", False):
+            command, arguments = sys.executable, ["--api-child", "--port", port]
+        else:
+            command, arguments = sys.executable, [
                 "-m", "uvicorn", "backend.app.main:app",
-                "--host", "127.0.0.1",
-                "--port", self.api_url.rsplit(":", 1)[-1],
-            ],
-        )
+                "--host", "127.0.0.1", "--port", port,
+            ]
+        self.api_process.start(command, arguments)
 
     def _append_api_log(self, payload: bytes) -> None:
         if not payload:
@@ -167,7 +191,7 @@ class DesktopApp(QMainWindow):
             self.health_timer.stop()
         self.webview.setHtml(
             "<html><body style='font-family:Segoe UI;padding:40px'>"
-            "<h2>BehaviorApp local service failed to start</h2>"
+            "<h2>MouseTrack local service failed to start</h2>"
             f"<p>{self.startup_error or 'unknown startup error'}</p>"
             f"<p>Log: {self.api_log_path}</p>"
             "</body></html>"
@@ -215,17 +239,34 @@ class DesktopApp(QMainWindow):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         self.tray = QSystemTrayIcon(self)
-        self.tray.setToolTip("BehaviorApp · 本机运行")
+        self.tray.setIcon(self.app_icon)
+        self.tray.setToolTip("MouseTrack · 本机运行")
         menu = QMenu()
         show_action = QAction("显示窗口", self)
         show_action.triggered.connect(self.show)
         menu.addAction(show_action)
+        data_action = QAction("打开数据目录", self)
+        data_action.triggered.connect(
+            lambda: self._open_directory(self.user_data_root / "data")
+        )
+        menu.addAction(data_action)
+        log_action = QAction("打开日志目录", self)
+        log_action.triggered.connect(
+            lambda: self._open_directory(self.user_data_root / "logs")
+        )
+        menu.addAction(log_action)
+        menu.addSeparator()
         quit_action = QAction("退出", self)
         quit_action.triggered.connect(self._quit)
         menu.addAction(quit_action)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
+
+    @staticmethod
+    def _open_directory(path: Path) -> None:
+        path.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def _on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.DoubleClick:
@@ -252,9 +293,20 @@ class DesktopApp(QMainWindow):
 
 
 def main():
+    if "--api-child" in sys.argv:
+        import uvicorn
+        port_index = sys.argv.index("--port") + 1
+        uvicorn.run(
+            "backend.app.main:app",
+            host="127.0.0.1",
+            port=int(sys.argv[port_index]),
+            log_level="info",
+        )
+        return
     app = QApplication(sys.argv)
-    app.setApplicationName("BehaviorApp")
-    app.setOrganizationName("BehaviorApp")
+    app.setApplicationName("MouseTrack")
+    app.setOrganizationName("MouseTrack")
+    app.setWindowIcon(QIcon(str(resource_root() / "web" / "dist" / "behaviorapp-desktop-icon.png")))
     api_url = os.environ.get("BEHAVAPP_API_URL", "http://127.0.0.1:8000")
     window = DesktopApp(api_url)
     window.show()

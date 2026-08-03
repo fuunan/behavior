@@ -23,7 +23,7 @@ def check(name, condition, detail=""):
 
 def main():
     print("=" * 60)
-    print("BehaviorApp v2.1.1 — 16场景动态探查")
+    print("MouseTrack v2.1.1 — 16场景动态探查")
     print("=" * 60)
 
     # =========================================================

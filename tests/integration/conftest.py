@@ -37,6 +37,9 @@ def live_behaviorapp_server(tmp_path_factory):
         "FILE_STORAGE_ROOT": str(runtime / "files"),
         "STANDALONE_MODE": "true",
         "DEBUG": "false",
+        "COMPUTE_BACKEND": "cpu_opencv",
+        "GPU_WORKER_ENABLED": "false",
+        "ML_RUNTIME": "disabled",
     })
     from backend.app.database_migrations import upgrade_database
 

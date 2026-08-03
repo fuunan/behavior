@@ -1,4 +1,4 @@
-# BehaviorApp 行为学模块开发契约
+# MouseTrack 行为学模块开发契约
 
 状态：强制执行  
 适用范围：视频预处理、行为学范式、追踪、分析、绘图、REST、SDK、MCP

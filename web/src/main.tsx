@@ -14,7 +14,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         theme={{
           algorithm: theme.defaultAlgorithm,
           token: {
-            colorPrimary: '#1677ff',
+            colorPrimary: '#1E2A3A',
             borderRadius: 6,
           },
         } as any}

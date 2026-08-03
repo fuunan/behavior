@@ -432,7 +432,7 @@ def _error_for_status(report: DatabaseStatus) -> DatabaseMigrationError:
         )
         return DatabaseMigrationError(
             "DB_SCHEMA_UNSUPPORTED",
-            f"Database schema is not a recognized BehaviorApp baseline: {details}",
+            f"Database schema is not a recognized MouseTrack baseline: {details}",
         )
     return DatabaseMigrationError(
         "DB_REVISION_MISMATCH",

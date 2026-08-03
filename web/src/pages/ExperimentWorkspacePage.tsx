@@ -6,6 +6,7 @@ import {
   Progress, Radio, Row, Select, Space, Statistic, Steps, Switch, Table, Tag, Typography,
   Upload,
 } from 'antd'
+import type { RadioChangeEvent } from 'antd'
 import {
   ArrowLeftOutlined, FolderOpenOutlined, PlayCircleOutlined, SaveOutlined,
   StopOutlined, UploadOutlined,
@@ -805,9 +806,9 @@ function GenericWorkspace({
             <Text strong>追踪数据来源</Text>
             <Radio.Group
               value={trackingMode}
-              onChange={(event: {
-                target: { value: 'assigned_video' | 'uploaded_csv' }
-              }) => setTrackingMode(event.target.value)}
+              onChange={(event: RadioChangeEvent) => setTrackingMode(
+                event.target.value as 'assigned_video' | 'uploaded_csv',
+              )}
               optionType="button"
               buttonStyle="solid"
               style={{ display: 'block', margin: '8px 0 16px' }}
@@ -1301,8 +1302,8 @@ function GenericWorkspace({
                       optionType="button"
                       buttonStyle="solid"
                       value={resultSocialSide}
-                      onChange={(event: { target: { value: 'left' | 'right' } }) => (
-                        setResultSocialSide(event.target.value)
+                      onChange={(event: RadioChangeEvent) => (
+                        setResultSocialSide(event.target.value as 'left' | 'right')
                       )}
                       options={[
                         { value: 'left', label: '左侧为社交侧' },

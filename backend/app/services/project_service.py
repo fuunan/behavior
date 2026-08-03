@@ -40,7 +40,7 @@ class ProjectService:
             project = Project(
                 org_id=user.org_id,
                 name=PREPROCESSING_STAGING_PROJECT,
-                description="BehaviorApp 内部视频预处理暂存区",
+                description="MouseTrack 内部视频预处理暂存区",
                 created_by=user.id,
             )
             self.db.add(project)

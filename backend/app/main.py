@@ -1,4 +1,4 @@
-"""BehaviorApp v2.0.0 — FastAPI 应用入口"""
+"""MouseTrack v1.0.0 — FastAPI 应用入口"""
 from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
@@ -6,7 +6,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from backend.app.config import get_settings
+from backend.app.config import ensure_runtime_directories, get_settings, resource_root
 
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,8 @@ class SPAStaticFiles(StaticFiles):
 async def lifespan(app: FastAPI):
     """应用生命周期"""
     # 启动只检查版本，不再静默建表、加列或回填历史数据。
+    settings = get_settings()
+    ensure_runtime_directories(settings)
     from backend.app.database_migrations import assert_connection_ready
     from backend.app.models.base import engine
     try:
@@ -38,20 +40,20 @@ async def lifespan(app: FastAPI):
             await conn.run_sync(assert_connection_ready)
         from backend.app.api.v1.analysis_batches import recover_batches
         await recover_batches()
-        logger.info("BehaviorApp API ready: role=%s", get_settings().service_role)
+        logger.info("MouseTrack API ready: role=%s", get_settings().service_role)
         yield
     finally:
         await engine.dispose()
-        logger.info("BehaviorApp API shutdown complete")
+        logger.info("MouseTrack API shutdown complete")
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
-        version="2.0.0",
+        version="1.0.0",
         description="""
-## BehaviorApp v2.0.0 — 本机实验鼠行为学工作台
+## MouseTrack v1.0.0 — 本机实验鼠行为学工作台
 
 ### 功能
 - **鼠房管理**: 品系、笼位、生命周期管理
@@ -87,7 +89,7 @@ Windows 单机版无需登录；服务自动使用本机研究者身份。服务
     async def health():
         return {
             "status": "ok",
-            "version": "2.0.0",
+            "version": "1.0.0",
             "service_role": settings.service_role,
             "ml_runtime": settings.ml_runtime,
             "capabilities": [
@@ -132,7 +134,7 @@ Windows 单机版无需登录；服务自动使用本机研究者身份。服务
             "database": "ok",
         }
 
-    web_dist = Path(__file__).resolve().parents[2] / "web" / "dist"
+    web_dist = resource_root() / "web" / "dist"
     if web_dist.is_dir():
         app.mount("/", SPAStaticFiles(directory=str(web_dist), html=True), name="web")
 
